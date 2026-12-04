@@ -98,7 +98,7 @@ Item {
     property int  blue:  255
 
     property int  speedunits: 1        // 0 = km/h, 1 = mph
-    property int  distunits:  1        // 0 = km,   1 = miles
+    property int  distunits:  2        // 0 = km, 1 = miles, 2 = AUTO (follow speed)
     property int  tempunits:  0        // 0 = °C, 1 = °F
 
     property real coolantHigh:   110   // °C
@@ -136,8 +136,9 @@ Item {
     property bool peakShowCoolant:  true
 
     // Units conversion helpers
-    readonly property real distFactor: distunits === 0 ? 1.0 : 0.621371
-    readonly property string distUnit: distunits === 0 ? " KM" : " MI"
+    readonly property int distUnitsEff: (distunits === 2) ? speedunits : distunits   // AUTO (2) follows the speed unit
+    readonly property real distFactor: distUnitsEff === 0 ? 1.0 : 0.621371
+    readonly property string distUnit: distUnitsEff === 0 ? " KM" : " MI"
     readonly property real speedFactor: speedunits === 0 ? 1.0 : 0.621371
     readonly property string speedUnit: speedunits === 0 ? "kph" : "mph"
 
@@ -1110,12 +1111,12 @@ Item {
 
             Text {
                 anchors.right: parent.right; y: 0
-                text: "ODO " + Math.round(root.odometer * root.distFactor) + root.distUnit
+                text: "ODO " + Math.floor(root.odometer * root.distFactor) + root.distUnit
                 color: "#c9d6ee"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
             }
             Text {
                 anchors.right: parent.right; y: 16
-                text: "TRIP " + Math.round(root.tripmeter * root.distFactor) + root.distUnit
+                text: "TRIP " + Math.floor(root.tripmeter * root.distFactor) + root.distUnit
                 color: "#8aa5c7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
             }
         }
@@ -1382,7 +1383,7 @@ Item {
         if (k === "rpmmax")        return String(Math.round(root.rpmmax));
         if (k === "rpmDamp")       return String(root.rpmDamp);
         if (k === "speedunits")    return root.speedunits === 0 ? "KM/H" : "MPH";
-        if (k === "distunits")     return root.distunits  === 0 ? "KM"   : "MILES";
+        if (k === "distunits")     return root.distunits === 0 ? "KM" : (root.distunits === 1 ? "MILES" : "AUTO");
         if (k === "coolantHigh")   return root.coolantHigh.toFixed(0) + " C";
         if (k === "coolantLow")    return root.coolantLow.toFixed(0) + " C";
         if (k === "tempunits")     return root.tempunits === 0 ? "CELSIUS" : "FAHRENHEIT";
@@ -1414,7 +1415,7 @@ Item {
         else if (k === "rpmmax")   { root.rpmmax = Math.round(Math.max(3000, Math.min(14000, root.rpmmax + dir * 250))); bg.requestPaint(); }
         else if (k === "rpmDamp")  root.rpmDamp = Math.max(1, Math.min(10, root.rpmDamp + dir));
         else if (k === "speedunits") root.speedunits = root.speedunits === 0 ? 1 : 0;
-        else if (k === "distunits")  root.distunits = root.distunits === 0 ? 1 : 0;
+        else if (k === "distunits")  root.distunits = ((root.distunits + dir) % 3 + 3) % 3;
         else if (k === "coolantHigh") root.coolantHigh = Math.max(60, Math.min(140, root.coolantHigh + dir));
         else if (k === "coolantLow")  root.coolantLow = Math.max(20, Math.min(90, root.coolantLow + dir));
         else if (k === "tempunits")   root.tempunits = root.tempunits === 0 ? 1 : 0;
@@ -1443,7 +1444,7 @@ Item {
         if (k === "rpmmax")        return "Full-scale RPM at the top of the tach sweep.";
         if (k === "rpmDamp")       return "Needle smoothing (1 = sharp, 10 = smooth).";
         if (k === "speedunits")    return "Speed readout units (KM/H or MPH).";
-        if (k === "distunits")     return "Odometer / trip units (KM or MILES).";
+        if (k === "distunits")     return "ODO / TRIP units; AUTO follows the speed unit.";
         if (k === "coolantHigh")   return "Coolant warns above this temperature.";
         if (k === "coolantLow")    return "Coolant shown cold below this temperature.";
         if (k === "tempunits")     return "Coolant temperature units.";
