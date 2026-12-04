@@ -63,8 +63,20 @@ Item {
 
     property real watertemp: d ? d.watertempdata    : 0      // °C (native)
     property real fuel:      d ? d.fueldata         : 0      // % (0..100)
-    property real odometer:  d ? (d.odometer0data    / 10) : 0   // tenths of km (matches GTDash)
-    property int  tripmeter: d ? (d.tripmileage0data / 10) : 0   // tenths of km (matches GTDash)
+    // ODO / TRIP are polled, not bound: on the IC7 these channels can update
+    // without emitting a change signal, which freezes a plain binding on a stale
+    // value (the MissionS ODO problem). readDistances() re-reads them each tick
+    // with a NaN + change guard. Raw channels are tenths of km.
+    property real odoRaw:  0
+    property real tripRaw: 0
+    function readDistances() {
+        if (!d) return;
+        var o = Number(d.odometer0data);    if (!isNaN(o) && o !== root.odoRaw)  root.odoRaw  = o;
+        var t = Number(d.tripmileage0data); if (!isNaN(t) && t !== root.tripRaw) root.tripRaw = t;
+    }
+    Timer { interval: 250; repeat: true; running: true; onTriggered: root.readDistances() }
+    readonly property real odometer:  odoRaw  / 10   // km
+    readonly property real tripmeter: tripRaw / 10   // km
     property int  gearpos:   d ? d.geardata         : 0      // 0=N, 1..8=gears, 9=P, 10=R
     property int  inputs:    d ? d.inputsdata       : 0      // bitmask of telltales / buttons
     // turn-signal telltales mirror the flasher-relay bits (0x40 left / 0x80 right)
@@ -1116,7 +1128,7 @@ Item {
             }
             Text {
                 anchors.right: parent.right; y: 16
-                text: "TRIP " + Math.floor(root.tripmeter * root.distFactor) + root.distUnit
+                text: "TRIP " + (Math.floor(root.tripmeter * root.distFactor * 10) / 10).toFixed(1) + root.distUnit
                 color: "#8aa5c7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
             }
         }
@@ -1311,6 +1323,7 @@ Item {
     }
 
     Component.onCompleted: {
+        readDistances();   // seed ODO/TRIP from the live channels
         if (root.d) { try { root.d.DISABLE_WARNING_OVERLAY = "YES_WARNINGS_HANDLED_LOCALLY"; } catch (e) {} }
         resolveCfgPath();
         if (!loadConfig()) saveConfig();
