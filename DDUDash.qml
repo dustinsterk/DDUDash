@@ -56,13 +56,15 @@ Item {
         peakOilTempMin  = oiltemp;
         peakCoolant     = watertemp;
         peakOilPressMax = oilpress;
-        peakOilPressMin = oilpress;
+        peakOilPressMin = (rpm > 500) ? oilpress : 1e9;
         peakAfrMax      = afr;
         peakAfrMin      = afr;
     }
 
     property real watertemp: d ? d.watertempdata    : 0      // °C (native)
-    property real fuel:      d ? d.fueldata         : 0      // % (0..100)
+    property real fuelRaw:   d ? d.fueldata         : 0      // sender % (0..100)
+    // FUEL HIGH = the sender reading for a full tank, so that reading shows 100%
+    property real fuel:      Math.max(0, Math.min(100, fuelRaw * 100 / Math.max(1, fuelHigh)))
     property real odometer:  d ? (d.odometer0data    / 10) : 0   // km
     property real tripmeter: d ? (d.tripmileage0data / 10) : 0   // km (real so TRIP shows a decimal)
     property int  gearpos:   d ? d.geardata         : 0      // 0=N, 1..8=gears, 9=P, 10=R
@@ -79,7 +81,7 @@ Item {
     Behavior on oilPressShown { SmoothedAnimation { velocity: 60 } }
     onOilpressChanged: { oilPressShown = oilpress;
                          if (oilpress > peakOilPressMax) peakOilPressMax = oilpress;
-                         if (oilpress < peakOilPressMin) peakOilPressMin = oilpress; }
+                         if (rpm > 500 && oilpress < peakOilPressMin) peakOilPressMin = oilpress; }   // engine running only
 
     property real afr:       d ? (d.o2data * 14.7)  : 0      // native lambda -> AFR
     property real battery:   d ? d.batteryvoltagedata : 0    // volts
@@ -98,7 +100,7 @@ Item {
     property int tireTempUnits:  0     // 0 = deg C, 1 = deg F
     property int tireTempCold:  40     // deg C: tire shows blue (cold) below this
     property int tireTempHot:   90     // deg C: tire shows orange (hot) above this; green in between
-    readonly property color tireColCold: "#1eb8ff"
+    readonly property color tireColCold: accent        // follows the RED / GREEN / BLUE accent
     readonly property color tireColOk:   "#00e640"
     readonly property color tireColHot:  "#ff8800"
     function tireTempBand(i) {    // -1 cold, 0 in window, 1 hot
@@ -143,7 +145,7 @@ Item {
 
     property real coolantHigh:   110   // °C
     property real coolantLow:    60    // °C
-    property int  fuelHigh:      90
+    property int  fuelHigh:      100   // sender % that reads as a full tank (100 = no scaling)
     property int  fuelLow:       15    // %
     property int  fuelDamp:      3
     property real oilTempHigh:   130   // °C
@@ -158,6 +160,19 @@ Item {
     property real afrLow:        0.82
     property int  nightlight:    100
     property int  afrSource:     1     // 0 = AFR, 1 = LAMBDA, 2 = OFF
+
+    // ACCENT colour from the RED / GREEN / BLUE settings (default 0/180/255 = the DDU cyan)
+    readonly property color accent: Qt.rgba(red / 255, green / 255, blue / 255, 1)
+    readonly property color accentLabel: Qt.rgba((red + (255 - red) * 0.3) / 255, (green + (255 - green) * 0.3) / 255, (blue + (255 - blue) * 0.3) / 255, 1)
+    function hex2(v) { var h = Math.max(0, Math.min(255, Math.round(v))).toString(16); return h.length < 2 ? "0" + h : h; }
+    readonly property string accentHex: "#" + hex2(red) + hex2(green) + hex2(blue)
+    onAccentHexChanged: if (typeof bg !== 'undefined') bg.requestPaint()
+
+    // RPM ZONES follow SHIFT RPM (defaults 8750 -> yellow 8000, red 8500, as before)
+    readonly property int rpmYellow: rpmredline - 750
+    readonly property int rpmRed:    rpmredline - 250
+    onRpmredlineChanged: if (typeof bg !== 'undefined') bg.requestPaint()
+    onRpmmaxChanged:     if (typeof bg !== 'undefined') bg.requestPaint()
 
     readonly property real afrShown: afrSource === 1 ? afr / 14.7 : afr
 
@@ -247,7 +262,7 @@ Item {
     readonly property real fuelLevel: (fuelDamp <= 0) ? fuel : fuelDisplay
     readonly property real fuelBarFrac: selfTest ? (sweepFrac * (1 - settle) + (fuelLevel / 100) * settle) : fuelLevel / 100
 
-    property bool overrev: rpmShown >= 8500
+    property bool overrev: rpmShown >= rpmRed
     property bool engineOff: !selfTest && Math.round(rpmShown) < 1
     property bool placementSwap: false
     property bool hideTachNums: false
@@ -318,7 +333,7 @@ Item {
             ctx.stroke();
 
             // Left glowing cyan accent pip
-            ctx.strokeStyle = "#1eb8ff";
+            ctx.strokeStyle = root.accentHex;
             ctx.lineWidth = 2.0;
             ctx.beginPath();
             ctx.moveTo(35, 104);
@@ -335,7 +350,7 @@ Item {
             ctx.stroke();
 
             // Right glowing cyan accent pip
-            ctx.strokeStyle = "#1eb8ff";
+            ctx.strokeStyle = root.accentHex;
             ctx.lineWidth = 2.0;
             ctx.beginPath();
             ctx.moveTo(710, 104);
@@ -367,7 +382,7 @@ Item {
             ctx.beginPath(); ctx.arc(cx, cy, rOut, aStart, aEnd, false); ctx.stroke();
 
             // Full Scale Numbers 0..9 (9000 RPM) & Radial Tick Marks
-            var maxK = 9;
+            var maxK = Math.max(1, Math.round(root.rpmmax / 1000));   // RPM LIMIT sets the scale
             ctx.font = "bold 13px " + root.ff;
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
@@ -380,8 +395,8 @@ Item {
                 var sin = Math.sin(rad);
 
                 var tickRpm = k * 1000;
-                var isRed = tickRpm >= 8500;
-                var isYellow = tickRpm >= 8000 && tickRpm < 8500;
+                var isRed = tickRpm >= root.rpmRed;
+                var isYellow = tickRpm >= root.rpmYellow && tickRpm < root.rpmRed;
 
                 // Major tick line
                 ctx.lineWidth = 1.8;
@@ -405,7 +420,7 @@ Item {
                     var mRad = mDeg * Math.PI / 180;
                     var mRpm = (k + 0.5) * 1000;
                     ctx.lineWidth = 1.0;
-                    ctx.strokeStyle = (mRpm >= 8500) ? "#cc2233" : ((mRpm >= 8000) ? "#c8a200" : "#406585");
+                    ctx.strokeStyle = (mRpm >= root.rpmRed) ? "#cc2233" : ((mRpm >= root.rpmYellow) ? "#c8a200" : "#406585");
                     ctx.beginPath();
                     ctx.moveTo(cx + (rOut + 2) * Math.cos(mRad), cy + (rOut + 2) * Math.sin(mRad));
                     ctx.lineTo(cx + (rOut + 7) * Math.cos(mRad), cy + (rOut + 7) * Math.sin(mRad));
@@ -431,7 +446,7 @@ Item {
 
             // Left & Right Glowing Cyan Runway Rails
             ctx.lineWidth = 2.0;
-            ctx.strokeStyle = "#1eb8ff";
+            ctx.strokeStyle = root.accentHex;
             ctx.beginPath(); ctx.moveTo(rwTopL, rwTopY); ctx.lineTo(rwBotL, rwBotY); ctx.stroke();
             ctx.beginPath(); ctx.moveTo(rwTopR, rwTopY); ctx.lineTo(rwBotR, rwBotY); ctx.stroke();
 
@@ -453,7 +468,7 @@ Item {
             ctx.beginPath();
             ctx.arc(cx, cy, 68, 200 * Math.PI / 180, 340 * Math.PI / 180, false);
             ctx.lineWidth = 2.0;
-            ctx.strokeStyle = "#1eb8ff";
+            ctx.strokeStyle = root.accentHex;
             ctx.stroke();
 
             // 6. Bosch Motorsport Lower Left Branding Tag
@@ -527,8 +542,8 @@ Item {
             Rectangle {
                 x: 14; y: 142 + index * 32
                 width: 16; height: 7; radius: 3.5
-                color: "#00b4ff"
-                border.color: "#4de2ff"
+                color: root.accent
+                border.color: root.accentLabel
                 border.width: 1
                 opacity: 0.9
             }
@@ -539,8 +554,8 @@ Item {
             Rectangle {
                 x: 770; y: 142 + index * 32
                 width: 16; height: 7; radius: 3.5
-                color: "#00b4ff"
-                border.color: "#4de2ff"
+                color: root.accent
+                border.color: root.accentLabel
                 border.width: 1
                 opacity: 0.9
             }
@@ -553,15 +568,15 @@ Item {
     Item {
         id: tachSweep
         anchors.fill: parent
-        readonly property real activeMaxRpm: 9000
+        readonly property real activeMaxRpm: Math.max(1000, Math.round(root.rpmmax / 1000) * 1000)
         property int tickCount: Math.floor(activeMaxRpm / 80) + 1
 
         Repeater {
             model: tachSweep.tickCount
             delegate: Item {
                 readonly property int    v:        index * 80
-                readonly property bool   isRed:    v >= 8500
-                readonly property bool   isYellow: v >= 8000 && v < 8500
+                readonly property bool   isRed:    v >= root.rpmRed
+                readonly property bool   isYellow: v >= root.rpmYellow && v < root.rpmRed
                 readonly property bool   lit:      v <= root.rpmShown + 20
                 readonly property real   angleDeg: 140 + (v / tachSweep.activeMaxRpm) * 260
                 readonly property real   aRad:     angleDeg * Math.PI / 180
@@ -570,7 +585,7 @@ Item {
                 readonly property real   rmid:     (ri + ro) / 2
                 readonly property real   cxg:      400 + rmid * Math.cos(aRad)
                 readonly property real   cyg:      215 + rmid * Math.sin(aRad)
-                readonly property color  litCol:   isRed ? "#ff2a3b" : (isYellow ? "#ffcc00" : "#1eb8ff")
+                readonly property color  litCol:   isRed ? "#ff2a3b" : (isYellow ? "#ffcc00" : root.accent)
 
                 // Glow Band behind active spokes
                 Rectangle {
@@ -607,13 +622,13 @@ Item {
             Rectangle {
                 anchors.centerIn: parent
                 width: 4.5; height: 34; radius: 2
-                color: root.overrev ? "#ff4444" : (root.rpmShown >= 8000 ? "#ffdd44" : "#ffffff")
+                color: root.overrev ? "#ff4444" : (root.rpmShown >= root.rpmYellow ? "#ffdd44" : "#ffffff")
                 transformOrigin: Item.Center
                 rotation: tachNeedle.curAngle + 90
                 Rectangle {
                     anchors.centerIn: parent
                     width: 10; height: 38; radius: 4
-                    color: root.overrev ? "#ff4444" : (root.rpmShown >= 8000 ? "#ffcc00" : "#1eb8ff")
+                    color: root.overrev ? "#ff4444" : (root.rpmShown >= root.rpmYellow ? "#ffcc00" : root.accent)
                     opacity: 0.45
                 }
             }
@@ -633,7 +648,7 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             y: 184
             text: root.engineOff ? "----" : String(Math.round(root.rpmShown / 10) * 10)
-            color: root.engineOff ? "#3d546e" : (root.overrev ? (root.blinkOn ? "#ff4040" : "#ffffff") : (root.rpmShown >= 8000 ? "#ffea4a" : "#ffffff"))
+            color: root.engineOff ? "#3d546e" : (root.overrev ? (root.blinkOn ? "#ff4040" : "#ffffff") : (root.rpmShown >= root.rpmYellow ? "#ffea4a" : "#ffffff"))
             font.family: root.menuFont; font.bold: true; font.pixelSize: 38
             font.letterSpacing: 1
         }
@@ -641,7 +656,7 @@ Item {
             anchors.top: rpmText.bottom; anchors.topMargin: -4
             anchors.horizontalCenter: parent.horizontalCenter
             text: "rpm"
-            color: root.engineOff ? "#3d546e" : "#4fc3f7"
+            color: root.engineOff ? "#3d546e" : root.accentLabel
             font.family: root.menuFont; font.bold: true; font.pixelSize: 13
         }
 
@@ -658,7 +673,7 @@ Item {
             anchors.top: gearText.bottom; anchors.topMargin: -6
             anchors.horizontalCenter: parent.horizontalCenter
             text: "GEAR"
-            color: "#4fc3f7"
+            color: root.accentLabel
             font.family: root.menuFont; font.bold: true; font.pixelSize: 12
             font.letterSpacing: 1
         }
@@ -681,23 +696,27 @@ Item {
             font.letterSpacing: 1
         }
 
+        // LIVE rows sit in a Column, so a gauge turned OFF closes up (no gap)
+        Column {
+            x: 0; y: 112; width: 200
+
         // -------------------------------------------------------------
         // Row 1: IAT (Intake Air Temp / oiltempdata)
         // -------------------------------------------------------------
         Item {
-            x: 0; y: 114; width: 200; height: 48
+            width: 200; height: 40
             visible: root.showOilTemp
 
             Text {
-                x: 0; y: 2; width: 54
+                x: 0; y: 2; width: 58
                 text: "OIL TEMP"
-                color: "#4fc3f7"
-                font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                color: root.accentLabel
+                font.family: root.menuFont; font.bold: true; font.pixelSize: 10
             }
 
             // Snug 90px Segmented Bar (8 Segments)
             Item {
-                x: 58; y: 0; width: 90; height: 18
+                x: 60; y: 0; width: 74; height: 18
                 Rectangle {
                     anchors.fill: parent
                     color: "#051322"; border.color: "#0d3659"; border.width: 1; radius: 2
@@ -716,10 +735,10 @@ Item {
                     Repeater {
                         model: 8
                         Rectangle {
-                            width: 8.8; height: 12; radius: 1
+                            width: 7; height: 12; radius: 1
                             readonly property bool isLit: index < parent.parent.activeSegs
                             readonly property bool isWarn: root.oiltemp >= root.oilTempHigh
-                            color: isLit ? (isWarn ? "#ff3344" : "#1eb8ff") : "#081829"
+                            color: isLit ? (isWarn ? "#ff3344" : root.accent) : "#081829"
                             border.color: isLit ? "#ffffff" : "transparent"
                             border.width: (isLit && index === parent.parent.activeSegs - 1) ? 1 : 0
                         }
@@ -729,7 +748,7 @@ Item {
 
             // Numeric Value readout positioned right beside bar
             Text {
-                x: 140; y: 2; width: 44
+                x: 142; y: 2; width: 44
                 text: fmtTemp(root.oiltemp, root.oilTempUnits)
                 color: (root.oiltemp >= root.oilTempHigh) ? "#ff4444" : "#ffffff"
                 font.family: root.menuFont; font.bold: true; font.pixelSize: 11
@@ -737,27 +756,27 @@ Item {
             }
 
             // Min / Max indicators
-            Text { x: 58; y: 20; text: "C"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 9; font.bold: true }
-            Text { x: 140; y: 20; text: "H"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 9; font.bold: true }
+            Text { x: 60; y: 20; text: "C"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 9; font.bold: true }
+            Text { x: 126; y: 20; text: "H"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 9; font.bold: true }
         }
 
         // -------------------------------------------------------------
         // Row 2: COOLANT (Watertemp data)
         // -------------------------------------------------------------
         Item {
-            x: 0; y: 164; width: 200; height: 48
+            width: 200; height: 40
             visible: root.showCoolant
 
             Text {
-                x: 0; y: 2; width: 54
+                x: 0; y: 2; width: 58
                 text: "COOLANT"
-                color: "#4fc3f7"
+                color: root.accentLabel
                 font.family: root.menuFont; font.bold: true; font.pixelSize: 10
             }
 
             // Snug 90px Segmented Bar (8 Segments)
             Item {
-                x: 58; y: 0; width: 90; height: 18
+                x: 60; y: 0; width: 74; height: 18
                 Rectangle {
                     anchors.fill: parent
                     color: "#051322"; border.color: "#0d3659"; border.width: 1; radius: 2
@@ -776,10 +795,10 @@ Item {
                     Repeater {
                         model: 8
                         Rectangle {
-                            width: 8.8; height: 12; radius: 1
+                            width: 7; height: 12; radius: 1
                             readonly property bool isLit: index < parent.parent.activeSegs
                             readonly property bool isWarn: root.watertemp >= root.coolantHigh
-                            color: isLit ? (isWarn ? "#ff3344" : "#1eb8ff") : "#081829"
+                            color: isLit ? (isWarn ? "#ff3344" : root.accent) : "#081829"
                             border.color: isLit ? "#ffffff" : "transparent"
                             border.width: (isLit && index === parent.parent.activeSegs - 1) ? 1 : 0
                         }
@@ -789,34 +808,86 @@ Item {
 
             // Numeric Value readout
             Text {
-                x: 140; y: 2; width: 44
+                x: 142; y: 2; width: 44
                 text: fmtTemp(root.watertemp, root.tempunits)
                 color: (root.watertemp >= root.coolantHigh) ? "#ff4444" : "#ffffff"
                 font.family: root.menuFont; font.bold: true; font.pixelSize: 11
                 horizontalAlignment: Text.AlignRight
             }
 
-            Text { x: 58; y: 20; text: "C"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 9; font.bold: true }
-            Text { x: 140; y: 20; text: "H"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 9; font.bold: true }
+            Text { x: 60; y: 20; text: "C"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 9; font.bold: true }
+            Text { x: 126; y: 20; text: "H"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 9; font.bold: true }
         }
 
         // -------------------------------------------------------------
-        // Row 3: AFR / LAMBDA (O2 data)
+        // Row 3: OIL PRESSURE (0 .. OIL PRESS HIGH; red below LOW with the engine
+        // running, or above HIGH). Hidden when OIL PRESS UNITS is OFF.
         // -------------------------------------------------------------
         Item {
-            x: 0; y: 214; width: 200; height: 48
+            width: 200; height: 40
+            visible: root.showOilPress
+            readonly property bool warn: (!root.engineOff && root.oilpress < root.oilPressLow) || root.oilpress > root.oilPressHigh
+
+            Text {
+                x: 0; y: 2; width: 58
+                text: "OIL PRESS"
+                color: root.accentLabel
+                font.family: root.menuFont; font.bold: true; font.pixelSize: 10
+            }
+            Item {
+                x: 60; y: 0; width: 74; height: 18
+                Rectangle {
+                    anchors.fill: parent
+                    color: "#051322"; border.color: "#0d3659"; border.width: 1; radius: 2
+                }
+                readonly property real valFrac: {
+                    var realF = Math.max(0, Math.min(1, root.oilPressShown / Math.max(1, root.oilPressHigh)));
+                    return root.selfTest ? (root.sweepFrac * (1 - root.settle) + realF * root.settle) : realF;
+                }
+                readonly property int activeSegs: Math.round(valFrac * 8)
+                Row {
+                    anchors.centerIn: parent
+                    spacing: 2
+                    Repeater {
+                        model: 8
+                        Rectangle {
+                            width: 7; height: 12; radius: 1
+                            readonly property bool isLit: index < parent.parent.activeSegs
+                            color: isLit ? (parent.parent.parent.warn ? "#ff3344" : root.accent) : "#081829"
+                            border.color: isLit ? "#ffffff" : "transparent"
+                            border.width: (isLit && index === parent.parent.activeSegs - 1) ? 1 : 0
+                        }
+                    }
+                }
+            }
+            Text {
+                x: 142; y: 2; width: 44
+                text: fmtPress(root.oilPressShown, root.oilPressUnits)
+                color: parent.warn ? "#ff4444" : "#ffffff"
+                font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                horizontalAlignment: Text.AlignRight
+            }
+            Text { x: 60; y: 20; text: "0"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 9; font.bold: true }
+            Text { x: 126; y: 20; text: "H"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 9; font.bold: true }
+        }
+
+        // -------------------------------------------------------------
+        // Row 4: AFR / LAMBDA (O2 data)
+        // -------------------------------------------------------------
+        Item {
+            width: 200; height: 40
             visible: root.showAfr
 
             Text {
-                x: 0; y: 2; width: 54
+                x: 0; y: 2; width: 58
                 text: root.afrSource === 1 ? "LAMBDA" : "AFR"
-                color: "#4fc3f7"
+                color: root.accentLabel
                 font.family: root.menuFont; font.bold: true; font.pixelSize: 10
             }
 
             // Snug 90px Segmented Bar (8 Segments)
             Item {
-                x: 58; y: 0; width: 90; height: 18
+                x: 60; y: 0; width: 74; height: 18
                 Rectangle {
                     anchors.fill: parent
                     color: "#051322"; border.color: "#0d3659"; border.width: 1; radius: 2
@@ -838,13 +909,13 @@ Item {
                     Repeater {
                         model: 8
                         Rectangle {
-                            width: 8.8; height: 12; radius: 1
+                            width: 7; height: 12; radius: 1
                             readonly property bool isLit: index < parent.parent.activeSegs
                             readonly property bool isWarn: {
                                 var curL = root.afr / 14.7;
                                 return curL < root.afrLow || curL > root.afrHigh;
                             }
-                            color: isLit ? (isWarn ? "#ff3344" : "#1eb8ff") : "#081829"
+                            color: isLit ? (isWarn ? "#ff3344" : root.accent) : "#081829"
                         }
                     }
                 }
@@ -852,7 +923,7 @@ Item {
 
             // Numeric Value readout
             Text {
-                x: 140; y: 2; width: 44
+                x: 142; y: 2; width: 44
                 text: root.afrSource === 1 ? (root.afr / 14.7).toFixed(2) : root.afr.toFixed(1)
                 color: "#ffffff"
                 font.family: root.menuFont; font.bold: true; font.pixelSize: 11
@@ -860,11 +931,13 @@ Item {
             }
 
             Row {
-                x: 58; y: 20; width: 90; height: 12
-                Text { width: 30; text: "0.80"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 8; font.bold: true; horizontalAlignment: Text.AlignLeft }
-                Text { width: 30; text: "1.00"; color: "#ffffff"; font.family: root.menuFont; font.pixelSize: 8; font.bold: true; horizontalAlignment: Text.AlignHCenter }
-                Text { width: 30; text: "1.20"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 8; font.bold: true; horizontalAlignment: Text.AlignRight }
+                x: 60; y: 20; width: 74; height: 12
+                Text { width: 25; text: "0.80"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 8; font.bold: true; horizontalAlignment: Text.AlignLeft }
+                Text { width: 24; text: "1.00"; color: "#ffffff"; font.family: root.menuFont; font.pixelSize: 8; font.bold: true; horizontalAlignment: Text.AlignHCenter }
+                Text { width: 25; text: "1.20"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 8; font.bold: true; horizontalAlignment: Text.AlignRight }
             }
+        }
+
         }
 
         // -------------------------------------------------------------
@@ -905,7 +978,7 @@ Item {
                         readonly property bool lit: index < Math.round(root.fuelBarFrac * 24)
                         readonly property bool warn: root.fuelLevel < root.fuelLow
                         width: 4; height: 8; radius: 1
-                        color: lit ? (warn ? "#ff3344" : "#1eb8ff") : "#071728"
+                        color: lit ? (warn ? "#ff3344" : root.accent) : "#071728"
                         x: 39 + 30 * Math.cos(rad) - width/2
                         y: 39 + 30 * Math.sin(rad) - height/2
                         transformOrigin: Item.Center
@@ -954,88 +1027,120 @@ Item {
         // PEAKS TABLE: Label | MIN | MAX  (compact, no bars)
         // -------------------------------------------------------------
         Item {
+            id: peakTable
             x: 0; y: 108; width: 200; height: 140
 
             // Column headers
-            Text { x: 20;  y: 0; text: "";      color: "#4fc3f7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 8 }
-            Text { x: 88; y: 0; text: "LOW";   color: "#4fc3f7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 8; horizontalAlignment: Text.AlignRight; width: 50 }
-            Text { x: 146; y: 0; text: "HIGH";  color: "#4fc3f7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 8; horizontalAlignment: Text.AlignRight; width: 50 }
+            Text { x: 20;  y: 0; text: "";      color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 8 }
+            Text { x: 88; y: 0; text: "LOW";   color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 8; horizontalAlignment: Text.AlignRight; width: 50 }
+            Text { x: 146; y: 0; text: "HIGH";  color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 8; horizontalAlignment: Text.AlignRight; width: 50 }
 
             // Divider
             Rectangle { x: 20; y: 12; width: 184; height: 1; color: "#0d3659" }
 
-            // Row 1: RPM
-            Text { x: 20;  y: 18; text: "RPM";  color: "#4fc3f7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11 }
-            Text {
-                x: 88; y: 16; width: 50
-                text: root.peakRpmMin < 1e8 ? String(Math.round(root.peakRpmMin)) : "--"
-                color: "#8aa5c7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
-                horizontalAlignment: Text.AlignRight
-            }
-            Text {
-                x: 146; y: 16; width: 50
-                text: root.peakRpm > 0 ? String(Math.round(root.peakRpm)) : "--"
-                color: "#ffffff"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
-                horizontalAlignment: Text.AlignRight
-            }
-
-            // Row divider
-            Rectangle { x: 20; y: 32; width: 162; height: 1; color: "#051322" }
-
-            // Row 2: SPEED
-            Text { x: 20;  y: 38; text: "SPEED"; color: "#4fc3f7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11 }
-            Text {
-                x: 88; y: 36; width: 50
-                text: root.peakSpeedMin < 1e8 ? String(Math.round(root.speedunits === 0 ? root.peakSpeedMin : root.peakSpeedMin * 0.621371)) : "--"
-                color: "#8aa5c7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
-                horizontalAlignment: Text.AlignRight
-            }
-            Text {
-                x: 146; y: 36; width: 50
-                text: root.peakSpeed > 0 ? String(Math.round(root.speedunits === 0 ? root.peakSpeed : root.peakSpeed * 0.621371)) : "--"
-                color: "#ffffff"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
-                horizontalAlignment: Text.AlignRight
-            }
-
-            // Row divider
-            Rectangle { x: 20; y: 52; width: 162; height: 1; color: "#051322" }
-
-            // Row 3: IAT
-            Text { x: 20;  y: 58; text: "OIL TEMP";  color: "#4fc3f7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11 }
-            Text {
-                x: 88; y: 56; width: 50
-                text: root.peakOilTempMin < 1e8 ? fmtTemp(root.peakOilTempMin, root.oilTempUnits) : "--"
-                color: "#8aa5c7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
-                horizontalAlignment: Text.AlignRight
-            }
-            Text {
-                x: 146; y: 56; width: 50
-                text: root.peakOilTemp > -1e8 ? fmtTemp(root.peakOilTemp, root.oilTempUnits) : "--"
-                color: (root.peakOilTemp >= root.oilTempHigh) ? "#ff4444" : "#ffffff"
-                font.family: root.menuFont; font.bold: true; font.pixelSize: 11
-                horizontalAlignment: Text.AlignRight
-            }
-
-            // Row divider
-            Rectangle { x: 20; y: 72; width: 162; height: 1; color: "#051322" }
-
-            // Row 4: λ / AFR
-            Text { x: 20;  y: 78; text: root.afrSource === 1 ? "\u03BB" : "AFR"; color: "#4fc3f7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11 }
-            Text {
-                x: 88; y: 76; width: 50
-                text: root.peakAfrMin < 1e8 ? (root.afrSource === 1 ? (root.peakAfrMin / 14.7).toFixed(2) : root.peakAfrMin.toFixed(1)) : "--"
-                color: "#8aa5c7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
-                horizontalAlignment: Text.AlignRight
-            }
-            Text {
-                x: 146; y: 76; width: 50
-                text: root.peakAfrMax > -1e8 ? (root.afrSource === 1 ? (root.peakAfrMax / 14.7).toFixed(2) : root.peakAfrMax.toFixed(1)) : "--"
-                color: "#ffffff"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
-                horizontalAlignment: Text.AlignRight
+            // Rows sit in a Column, so a row turned OFF closes up (no gap)
+            Column {
+                id: peakRows
+                x: 0; y: 16; width: 200
+                Item {
+                    width: 200; height: 18
+                // Row 1: RPM
+                Text { x: 20;  y: 2; text: "RPM";  color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 11 }
+                Text {
+                    x: 88; y: 0; width: 50
+                    text: root.peakRpmMin < 1e8 ? String(Math.round(root.peakRpmMin)) : "--"
+                    color: "#8aa5c7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                    horizontalAlignment: Text.AlignRight
+                }
+                Text {
+                    x: 146; y: 0; width: 50
+                    text: root.peakRpm > 0 ? String(Math.round(root.peakRpm)) : "--"
+                    color: "#ffffff"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                    horizontalAlignment: Text.AlignRight
+                }
+                    Rectangle { x: 20; y: 15; width: 162; height: 1; color: "#051322" }
+                }
+                Item {
+                    width: 200; height: 18
+                // Row 2: SPEED
+                Text { x: 20;  y: 2; text: "SPEED"; color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 11 }
+                Text {
+                    x: 88; y: 0; width: 50
+                    text: root.peakSpeedMin < 1e8 ? String(Math.round(root.speedunits === 0 ? root.peakSpeedMin : root.peakSpeedMin * 0.621371)) : "--"
+                    color: "#8aa5c7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                    horizontalAlignment: Text.AlignRight
+                }
+                Text {
+                    x: 146; y: 0; width: 50
+                    text: root.peakSpeed > 0 ? String(Math.round(root.speedunits === 0 ? root.peakSpeed : root.peakSpeed * 0.621371)) : "--"
+                    color: "#ffffff"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                    horizontalAlignment: Text.AlignRight
+                }
+                    Rectangle { x: 20; y: 15; width: 162; height: 1; color: "#051322" }
+                }
+                Item {
+                    width: 200; height: 18
+                    visible: root.showOilTemp
+                // Row 3: IAT
+                Text { x: 20;  y: 2; text: "OIL TEMP";  color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 11 }
+                Text {
+                    x: 88; y: 0; width: 50
+                    text: root.peakOilTempMin < 1e8 ? fmtTemp(root.peakOilTempMin, root.oilTempUnits) : "--"
+                    color: "#8aa5c7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                    horizontalAlignment: Text.AlignRight
+                }
+                Text {
+                    x: 146; y: 0; width: 50
+                    text: root.peakOilTemp > -1e8 ? fmtTemp(root.peakOilTemp, root.oilTempUnits) : "--"
+                    color: (root.peakOilTemp >= root.oilTempHigh) ? "#ff4444" : "#ffffff"
+                    font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                    horizontalAlignment: Text.AlignRight
+                }
+                    Rectangle { x: 20; y: 15; width: 162; height: 1; color: "#051322" }
+                }
+                Item {
+                    width: 200; height: 18
+                    visible: root.showOilPress
+                    Text { x: 20;  y: 2; text: "OIL PRESS"; color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 11 }
+                    Text {
+                        x: 88; y: 0; width: 50
+                        text: root.peakOilPressMin < 1e8 ? fmtPress(root.peakOilPressMin, root.oilPressUnits) : "--"
+                        color: (root.peakOilPressMin < root.oilPressLow) ? "#ff4444" : "#8aa5c7"
+                        font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                        horizontalAlignment: Text.AlignRight
+                    }
+                    Text {
+                        x: 146; y: 0; width: 50
+                        text: root.peakOilPressMax > -1e8 ? fmtPress(root.peakOilPressMax, root.oilPressUnits) : "--"
+                        color: (root.peakOilPressMax > root.oilPressHigh) ? "#ff4444" : "#ffffff"
+                        font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                        horizontalAlignment: Text.AlignRight
+                    }
+                    Rectangle { x: 20; y: 15; width: 162; height: 1; color: "#051322" }
+                }
+                Item {
+                    width: 200; height: 18
+                    visible: root.showAfr
+                // Row 4: λ / AFR
+                Text { x: 20;  y: 2; text: root.afrSource === 1 ? "\u03BB" : "AFR"; color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 11 }
+                Text {
+                    x: 88; y: 0; width: 50
+                    text: root.peakAfrMin < 1e8 ? (root.afrSource === 1 ? (root.peakAfrMin / 14.7).toFixed(2) : root.peakAfrMin.toFixed(1)) : "--"
+                    color: "#8aa5c7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                    horizontalAlignment: Text.AlignRight
+                }
+                Text {
+                    x: 146; y: 0; width: 50
+                    text: root.peakAfrMax > -1e8 ? (root.afrSource === 1 ? (root.peakAfrMax / 14.7).toFixed(2) : root.peakAfrMax.toFixed(1)) : "--"
+                    color: "#ffffff"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                    horizontalAlignment: Text.AlignRight
+                }
+                    Rectangle { x: 20; y: 15; width: 162; height: 1; color: "#051322" }
+                }
             }
 
             // Bottom divider
-            Rectangle { x: 20; y: 92; width: 162; height: 1; color: "#0d3659" }
+            Rectangle { x: 20; y: peakRows.y + peakRows.height - 3; width: 162; height: 1; color: "#0d3659" }
         }
 
 
@@ -1047,22 +1152,22 @@ Item {
         // -------------------------------------------------------------
         Item {
             id: tirePanel
-            x: 20; y: 206; width: 184; height: 68
+            x: 20; y: peakTable.y + peakRows.y + peakRows.height + 2; width: 184; height: 58
             visible: root.showTires
 
             // car body
             Rectangle {
                 id: tireCar
-                x: 79; y: 4; width: 26; height: 60; radius: 9
+                x: 79; y: 1; width: 26; height: 56; radius: 9
                 color: "#051322"
                 border.color: (root.tpmsLive && root.tp.warning) ? (root.blinkOn ? "#ffaa00" : "#0d3659") : "#0d3659"
                 border.width: 1.5
-                Rectangle { x: 5; y: 14; width: 16; height: 9; radius: 2; color: "#0a2a48" }   // windscreen
-                Rectangle { x: 5; y: 44; width: 16; height: 6; radius: 2; color: "#081f36" }   // rear screen
+                Rectangle { x: 5; y: 11; width: 16; height: 8; radius: 2; color: "#0a2a48" }   // windscreen
+                Rectangle { x: 5; y: 41; width: 16; height: 6; radius: 2; color: "#081f36" }   // rear screen
             }
             Text {   // shown only when the tire view is forced ON without TPMS data
                 anchors.horizontalCenter: tireCar.horizontalCenter
-                y: 27; visible: !root.tpmsLive
+                y: 21; visible: !root.tpmsLive
                 text: "NO\nTPMS"; horizontalAlignment: Text.AlignHCenter; lineHeight: 0.85
                 color: "#2d618c"; font.family: root.menuFont; font.bold: true; font.pixelSize: 6
             }
@@ -1091,7 +1196,7 @@ Item {
                     // tire
                     Rectangle {
                         x: parent.isRight ? 103 : 74
-                        y: parent.isRear ? 42 : 9
+                        y: parent.isRear ? 36 : 6
                         width: 7; height: 17; radius: 2
                         color: parent.stateCol
                         border.color: parent.lowBatt ? "#ffcc00" : "transparent"
@@ -1101,7 +1206,7 @@ Item {
                     // pressure
                     Text {
                         x: parent.isRight ? 115 : 0; width: 54
-                        y: parent.isRear ? 36 : 2
+                        y: parent.isRear ? 30 : 0
                         horizontalAlignment: parent.isRight ? Text.AlignLeft : Text.AlignRight
                         text: root.tirePressText(index)
                         color: parent.hasP ? parent.textCol : "#3d546e"
@@ -1110,18 +1215,19 @@ Item {
                     // temperature
                     Text {
                         x: parent.isRight ? 115 : 0; width: 54
-                        y: parent.isRear ? 53 : 19
+                        y: parent.isRear ? 46 : 16
                         horizontalAlignment: parent.isRight ? Text.AlignLeft : Text.AlignRight
                         text: root.tireTempText(index)
                         color: parent.alarm ? "#ff7777" : (parent.st === 3 ? "#5f7389"
-                               : (parent.band < 0 ? "#6fcfff" : (parent.band > 0 ? "#ffaa44" : "#8aa5c7")))
+                               : (parent.band < 0 ? root.accentLabel : (parent.band > 0 ? "#ffaa44" : "#8aa5c7")))
                         font.family: root.menuFont; font.bold: true; font.pixelSize: 10
                     }
                 }
             }
             // pressure unit tag under the car
             Text {
-                anchors.horizontalCenter: tireCar.horizontalCenter; y: 64
+                anchors.horizontalCenter: tireCar.horizontalCenter; y: 24
+                visible: root.tpmsLive
                 text: root.tirePressUnits === 1 ? "BAR" : "PSI"
                 color: "#2d618c"; font.family: root.menuFont; font.bold: true; font.pixelSize: 7
             }
@@ -1138,7 +1244,7 @@ Item {
                 anchors.top: parent.top; anchors.topMargin: 0
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: "SPEED"
-                color: "#4fc3f7"
+                color: root.accentLabel
                 font.family: root.menuFont; font.bold: true; font.pixelSize: 12
                 font.letterSpacing: 1
             }
@@ -1158,7 +1264,7 @@ Item {
                 anchors.top: speedDigits.bottom; anchors.topMargin: -6
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: root.speedUnit
-                color: "#4fc3f7"
+                color: root.accentLabel
                 font.family: root.menuFont; font.bold: true; font.pixelSize: 14
             }
         }
@@ -1180,11 +1286,11 @@ Item {
             // Battery Outline Icon
             Rectangle {
                 x: 0; y: 4; width: 22; height: 13; color: "transparent"
-                border.color: parent.warn ? "#ff4444" : "#1eb8ff"; border.width: 1.5; radius: 1
+                border.color: parent.warn ? "#ff4444" : root.accent; border.width: 1.5; radius: 1
             }
             Rectangle {
                 x: 22; y: 7; width: 2; height: 7
-                color: parent.warn ? "#ff4444" : "#1eb8ff"
+                color: parent.warn ? "#ff4444" : root.accent
             }
             // Battery Voltage Text
             Text {
@@ -1248,6 +1354,20 @@ Item {
                 color: "#8aa5c7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
             }
         }
+    }
+    // ---- turn-signal arrows (top corners), blinking with the flasher relay ----
+    // Inside the dash so they move with V-SHIFT, dim with NIGHTLIGHT and show in the
+    // preview; 38 px tall so they clear the LIVE / PEAKS headers below them.
+    Image {   // left indicator (inputsdata 0x40)
+        source: "assets/left_indicator.png"
+        x: 36; y: 38; height: 38; fillMode: Image.PreserveAspectFit; smooth: true
+        visible: root.tLeftActive
+    }
+    Image {   // right indicator (inputsdata 0x80)
+        source: "assets/right_indicator.png"
+        anchors.right: parent.right; anchors.rightMargin: 36
+        y: 38; height: 38; fillMode: Image.PreserveAspectFit; smooth: true
+        visible: root.tRightActive
     }
         }   // end dashShift
         // ---- NIGHTLIGHT dimmer: inside dashView so it shows in the preview; brightness %
@@ -1452,8 +1572,8 @@ Item {
         if (root.d) { try { root.d.DISABLE_WARNING_OVERLAY = "YES_WARNINGS_HANDLED_LOCALLY"; } catch (e) {} }
         resolveCfgPath();
         if (!loadConfig()) saveConfig();
-        if (root.rpmmax < 9000) root.rpmmax = 9000;
-        if (root.rpmredline < 8000) root.rpmredline = 8750;
+        root.rpmmax     = Math.max(6000, Math.min(12000, Math.round(root.rpmmax / 1000) * 1000));
+        root.rpmredline = Math.max(2000, Math.min(12000, root.rpmredline));
         fuelDisplay = fuel;
         fuelFiltered = fuel;   // seed the trimmed-mean filter
         oilPressShown = oilpress;
@@ -1518,6 +1638,10 @@ Item {
         { k: "exit",          label: "EXIT & SAVE" }
     ]
 
+    // limits are stored in C / PSI and shown in the unit selected for that gauge
+    function limTemp(c, u)  { return u === 1 ? Math.round(c * 9/5 + 32) + " F" : Math.round(c) + " C"; }
+    function limPress(psi)  { return root.oilPressUnits === 1 ? (psi / 14.5038).toFixed(2) + " BAR" : Math.round(psi) + " PSI"; }
+
     function getVal(k) {
         if (k === "red")           return String(root.red);
         if (k === "green")         return String(root.green);
@@ -1527,17 +1651,17 @@ Item {
         if (k === "rpmDamp")       return String(root.rpmDamp);
         if (k === "speedunits")    return root.speedunits === 0 ? "KM/H" : "MPH";
         if (k === "distunits")     return root.distunits === 0 ? "KM" : (root.distunits === 1 ? "MILES" : "AUTO");
-        if (k === "coolantHigh")   return root.coolantHigh.toFixed(0) + " C";
-        if (k === "coolantLow")    return root.coolantLow.toFixed(0) + " C";
+        if (k === "coolantHigh")   return root.limTemp(root.coolantHigh, root.tempunits);
+        if (k === "coolantLow")    return root.limTemp(root.coolantLow,  root.tempunits);
         if (k === "tempunits")     return root.tempunits === 0 ? "CELSIUS" : "FAHRENHEIT";
         if (k === "fuelHigh")      return String(root.fuelHigh) + " %";
         if (k === "fuelLow")       return String(root.fuelLow) + " %";
         if (k === "fuelDamp")      return String(root.fuelDamp);
-        if (k === "oilTempHigh")   return root.oilTempHigh.toFixed(0) + " C";
-        if (k === "oilTempLow")    return root.oilTempLow.toFixed(0) + " C";
+        if (k === "oilTempHigh")   return root.limTemp(root.oilTempHigh, root.oilTempUnits);
+        if (k === "oilTempLow")    return root.limTemp(root.oilTempLow,  root.oilTempUnits);
         if (k === "oilTempUnits")  return root.oilTempUnits === 0 ? "CELSIUS" : root.oilTempUnits === 1 ? "FAHRENHEIT" : "OFF";
-        if (k === "oilPressHigh")  return root.oilPressHigh.toFixed(0) + " PSI";
-        if (k === "oilPressLow")   return root.oilPressLow.toFixed(0) + " PSI";
+        if (k === "oilPressHigh")  return root.limPress(root.oilPressHigh);
+        if (k === "oilPressLow")   return root.limPress(root.oilPressLow);
         if (k === "oilPressUnits") return root.oilPressUnits === 0 ? "PSI" : root.oilPressUnits === 1 ? "BAR" : "OFF";
         if (k === "batteryHigh")   return root.batteryHigh.toFixed(1) + " V";
         if (k === "batteryLow")    return root.batteryLow.toFixed(1) + " V";
@@ -1560,7 +1684,7 @@ Item {
         else if (k === "green")    root.green = Math.max(0, Math.min(255, root.green + dir * 5));
         else if (k === "blue")     root.blue = Math.max(0, Math.min(255, root.blue + dir * 5));
         else if (k === "rpmredline") root.rpmredline = Math.round(Math.max(2000, Math.min(12000, root.rpmredline + dir * 250)));
-        else if (k === "rpmmax")   { root.rpmmax = Math.round(Math.max(3000, Math.min(14000, root.rpmmax + dir * 250))); bg.requestPaint(); }
+        else if (k === "rpmmax")   { root.rpmmax = Math.max(6000, Math.min(12000, Math.round(root.rpmmax / 1000) * 1000 + dir * 1000)); bg.requestPaint(); }
         else if (k === "rpmDamp")  root.rpmDamp = Math.max(1, Math.min(10, root.rpmDamp + dir));
         else if (k === "speedunits") root.speedunits = root.speedunits === 0 ? 1 : 0;
         else if (k === "distunits")  root.distunits = ((root.distunits + dir) % 3 + 3) % 3;
@@ -1593,15 +1717,15 @@ Item {
 
     function helpText(k) {
         if (k === "red" || k === "green" || k === "blue") return "Accent colour (0-255) for the tach and highlights.";
-        if (k === "rpmredline")    return "RPM where the redline / shift lights begin.";
-        if (k === "rpmmax")        return "Full-scale RPM at the top of the tach sweep.";
+        if (k === "rpmredline")    return "Shift point: all shift lights on. The tach turns yellow 750 below it and red 250 below it.";
+        if (k === "rpmmax")        return "Full-scale RPM at the top of the tach (6000-12000, 1000 steps).";
         if (k === "rpmDamp")       return "Needle smoothing (1 = sharp, 10 = smooth).";
         if (k === "speedunits")    return "Speed readout units (KM/H or MPH).";
         if (k === "distunits")     return "ODO / TRIP units; AUTO follows the speed unit.";
         if (k === "coolantHigh")   return "Coolant warns above this temperature.";
         if (k === "coolantLow")    return "Coolant shown cold below this temperature.";
         if (k === "tempunits")     return "Coolant temperature units.";
-        if (k === "fuelHigh")      return "Fuel sender reading for a full tank.";
+        if (k === "fuelHigh")      return "Fuel sender reading for a full tank (shown as 100%). 100 = no scaling.";
         if (k === "fuelLow")       return "Low-fuel warning below this level.";
         if (k === "fuelDamp")      return "Fuel-gauge smoothing (0 = raw, 9 = smooth).";
         if (k === "oilTempHigh")   return "Oil-temperature warning above this.";
@@ -1609,7 +1733,7 @@ Item {
         if (k === "oilTempUnits")  return "Oil-temperature units (or OFF).";
         if (k === "oilPressHigh")  return "Oil-pressure warning above this.";
         if (k === "oilPressLow")   return "Low oil-pressure warning below this.";
-        if (k === "oilPressUnits") return "Oil-pressure units (or OFF).";
+        if (k === "oilPressUnits") return "Oil-pressure units for the LIVE oil-pressure bar (or OFF to hide it).";
         if (k === "batteryHigh")   return "Battery warning above this voltage.";
         if (k === "batteryLow")    return "Battery warning below this voltage.";
         if (k === "afrHigh")       return "AFR warning above this (lean).";
@@ -1675,19 +1799,6 @@ Item {
         ignoreUnknownSignals: true
         function onInputsdataChanged()     { root.evalEdges(); }
         function onUdp_packetdataChanged() { root.evalEdges(); }
-    }
-
-    // ---- turn-signal arrows (top corners), blinking with the flasher relay ----
-    Image {   // left indicator (inputsdata 0x40)
-        source: "assets/left_indicator.png"
-        x: 36; y: 39; height: 42; fillMode: Image.PreserveAspectFit; smooth: true
-        visible: root.tLeftActive
-    }
-    Image {   // right indicator (inputsdata 0x80)
-        source: "assets/right_indicator.png"
-        anchors.right: parent.right; anchors.rightMargin: 36
-        y: 39; height: 42; fillMode: Image.PreserveAspectFit; smooth: true
-        visible: root.tRightActive
     }
 
     // =======================================================================
