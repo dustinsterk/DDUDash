@@ -85,6 +85,46 @@ Item {
     property real battery:   d ? d.batteryvoltagedata : 0    // volts
     property real batteryShown: 0
 
+    // ---- TIRES (TPMS, IC7 firmware 6.03+) ------------------------------------
+    //  The IC7 app provides a global "tpms" object from 6.03. Older firmware has no
+    //  such object, so it is looked up the same safe way as rpmtest: tp is null there
+    //  and every tire reading falls back to "--". Tire order 0 FL, 1 FR, 2 RL, 3 RR.
+    //  pressures[] are kPa gauge (-1 = no value yet), temperatures[] are deg C.
+    property var tp: (typeof tpms !== 'undefined') ? tpms : null
+    readonly property bool tpmsAvail: tp !== null && tp !== undefined
+    readonly property bool tpmsLive:  tpmsAvail && tp.source !== "off"
+    property int tireShow:       2     // 0 = OFF, 1 = ON, 2 = AUTO (only when TPMS data exists)
+    property int tirePressUnits: 0     // 0 = PSI, 1 = BAR
+    property int tireTempUnits:  0     // 0 = deg C, 1 = deg F
+    property int tireTempCold:  40     // deg C: tire shows blue (cold) below this
+    property int tireTempHot:   90     // deg C: tire shows orange (hot) above this; green in between
+    readonly property color tireColCold: "#1eb8ff"
+    readonly property color tireColOk:   "#00e640"
+    readonly property color tireColHot:  "#ff8800"
+    function tireTempBand(i) {    // -1 cold, 0 in window, 1 hot
+        var c = tireArr("temperatures", i, 0);
+        return c < root.tireTempCold ? -1 : (c > root.tireTempHot ? 1 : 0);
+    }
+    function fmtTireTemp(c) {
+        return Math.round(root.tireTempUnits === 1 ? (c * 9/5 + 32) : c) + (root.tireTempUnits === 1 ? " F" : " C");
+    }
+    readonly property bool showTires: tireShow === 1 || (tireShow === 2 && tpmsLive)
+    function tireArr(name, i, def) {
+        if (!root.tpmsAvail) return def;
+        var a = root.tp[name];
+        return (a && a.length > i && a[i] !== undefined) ? a[i] : def;
+    }
+    function tirePressText(i) {
+        var kpa = tireArr("pressures", i, -1);
+        if (!root.tpmsLive || kpa < 0) return "--";
+        return root.tirePressUnits === 1 ? (kpa / 100).toFixed(2) : (kpa * 0.145038).toFixed(1);
+    }
+    function tireTempText(i) {
+        if (!root.tpmsLive || tireArr("pressures", i, -1) < 0 || tireArr("statuses", i, 0) === 0) return "";
+        var c = tireArr("temperatures", i, 0);
+        return Math.round(root.tireTempUnits === 1 ? (c * 9/5 + 32) : c) + (root.tireTempUnits === 1 ? "\u00B0F" : "\u00B0C");
+    }
+
     // =======================================================================
     //  SETTABLE CONFIG (37 variables, persisted to disk)
     // =======================================================================
@@ -1000,6 +1040,94 @@ Item {
 
 
         // -------------------------------------------------------------
+        // TIRES: top-down car, a tire at each corner, pressure + temp beside it.
+        // Tire colour by temperature: blue cold, green in window, orange hot (dimmed while
+        // last-known); grey not heard, flashing red pressure alarm;
+        // yellow edge = sensor battery low (CAN receiver). Body edge amber on tpms.warning.
+        // -------------------------------------------------------------
+        Item {
+            id: tirePanel
+            x: 20; y: 206; width: 184; height: 68
+            visible: root.showTires
+
+            // car body
+            Rectangle {
+                id: tireCar
+                x: 79; y: 4; width: 26; height: 60; radius: 9
+                color: "#051322"
+                border.color: (root.tpmsLive && root.tp.warning) ? (root.blinkOn ? "#ffaa00" : "#0d3659") : "#0d3659"
+                border.width: 1.5
+                Rectangle { x: 5; y: 14; width: 16; height: 9; radius: 2; color: "#0a2a48" }   // windscreen
+                Rectangle { x: 5; y: 44; width: 16; height: 6; radius: 2; color: "#081f36" }   // rear screen
+            }
+            Text {   // shown only when the tire view is forced ON without TPMS data
+                anchors.horizontalCenter: tireCar.horizontalCenter
+                y: 27; visible: !root.tpmsLive
+                text: "NO\nTPMS"; horizontalAlignment: Text.AlignHCenter; lineHeight: 0.85
+                color: "#2d618c"; font.family: root.menuFont; font.bold: true; font.pixelSize: 6
+            }
+
+            Repeater {
+                model: 4
+                Item {
+                    readonly property bool isRight: index % 2 === 1
+                    readonly property bool isRear:  index >= 2
+                    readonly property int  st:  root.tireArr("statuses", index, 0)
+                    readonly property bool alarm: root.tpmsLive && root.tireArr("alarms", index, 0) > 0
+                    readonly property bool lowBatt: root.tpmsLive && root.tireArr("lowBatteries", index, false) === true
+                    readonly property bool hasP: root.tpmsLive && root.tireArr("pressures", index, -1) >= 0
+                    // temperature band colour: blue cold, green in the window, orange hot
+                    readonly property int band: hasP ? root.tireTempBand(index) : 0
+                    readonly property color tempCol: band < 0 ? root.tireColCold : (band > 0 ? root.tireColHot : root.tireColOk)
+                    readonly property color stateCol:
+                        !root.tpmsLive ? "#081829"
+                        : alarm        ? "#ff3344"
+                        : st === 3     ? "#4a5a6c"
+                        : !hasP        ? "#081829"
+                        :                tempCol
+                    readonly property color textCol:
+                        alarm ? "#ff4444" : (st === 3 ? "#5f7389" : (st === 1 ? "#8aa5c7" : "#ffffff"))
+
+                    // tire
+                    Rectangle {
+                        x: parent.isRight ? 103 : 74
+                        y: parent.isRear ? 42 : 9
+                        width: 7; height: 17; radius: 2
+                        color: parent.stateCol
+                        border.color: parent.lowBatt ? "#ffcc00" : "transparent"
+                        border.width: parent.lowBatt ? 1.5 : 0
+                        opacity: (parent.alarm && !root.blinkOn) ? 0.35 : ((parent.st === 1 && !parent.alarm) ? 0.55 : 1.0)
+                    }
+                    // pressure
+                    Text {
+                        x: parent.isRight ? 115 : 0; width: 54
+                        y: parent.isRear ? 36 : 2
+                        horizontalAlignment: parent.isRight ? Text.AlignLeft : Text.AlignRight
+                        text: root.tirePressText(index)
+                        color: parent.hasP ? parent.textCol : "#3d546e"
+                        font.family: root.menuFont; font.bold: true; font.pixelSize: 14
+                    }
+                    // temperature
+                    Text {
+                        x: parent.isRight ? 115 : 0; width: 54
+                        y: parent.isRear ? 53 : 19
+                        horizontalAlignment: parent.isRight ? Text.AlignLeft : Text.AlignRight
+                        text: root.tireTempText(index)
+                        color: parent.alarm ? "#ff7777" : (parent.st === 3 ? "#5f7389"
+                               : (parent.band < 0 ? "#6fcfff" : (parent.band > 0 ? "#ffaa44" : "#8aa5c7")))
+                        font.family: root.menuFont; font.bold: true; font.pixelSize: 10
+                    }
+                }
+            }
+            // pressure unit tag under the car
+            Text {
+                anchors.horizontalCenter: tireCar.horizontalCenter; y: 64
+                text: root.tirePressUnits === 1 ? "BAR" : "PSI"
+                color: "#2d618c"; font.family: root.menuFont; font.bold: true; font.pixelSize: 7
+            }
+        }
+
+        // -------------------------------------------------------------
         // Bottom-Right: SPEED Pod (Exact Vertical Alignment with FUEL at y: 290)
         // -------------------------------------------------------------
         Item {
@@ -1220,6 +1348,11 @@ Item {
             root.peakShowOilPress  = gB("peakShowOilPress",  root.peakShowOilPress);
             root.peakShowCoolant   = gB("peakShowCoolant",   root.peakShowCoolant);
             root.vShift         = gI("vShift",         root.vShift);
+            root.tireShow       = Math.max(0, Math.min(2, gI("tireShow",       root.tireShow)));
+            root.tirePressUnits = gI("tirePressUnits", root.tirePressUnits) === 1 ? 1 : 0;
+            root.tireTempUnits  = gI("tireTempUnits",  root.tireTempUnits)  === 1 ? 1 : 0;
+            root.tireTempCold   = Math.max(0,  Math.min(80,  gI("tireTempCold", root.tireTempCold)));
+            root.tireTempHot    = Math.max(root.tireTempCold + 5, Math.min(150, gI("tireTempHot", root.tireTempHot)));
             return true;
         }
         // ---- migration: no "=" seen -> read the old positional schema once ----
@@ -1303,7 +1436,12 @@ Item {
                 "peakShowOilTemp="  + (root.peakShowOilTemp ? 1 : 0)  + "\n" +
                 "peakShowOilPress=" + (root.peakShowOilPress ? 1 : 0) + "\n" +
                 "peakShowCoolant="  + (root.peakShowCoolant ? 1 : 0)  + "\n" +
-                "vShift="           + root.vShift                 + "\n";
+                "vShift="           + root.vShift                 + "\n" +
+                "tireShow="         + root.tireShow               + "\n" +
+                "tirePressUnits="   + root.tirePressUnits         + "\n" +
+                "tireTempUnits="    + root.tireTempUnits          + "\n" +
+                "tireTempCold="     + root.tireTempCold           + "\n" +
+                "tireTempHot="      + root.tireTempHot            + "\n";
             cfg.open();
             cfg.writetoopenfile(out);
             cfg.close();
@@ -1370,6 +1508,11 @@ Item {
         { k: "afrHigh",       label: "AFR HIGH" },
         { k: "afrLow",        label: "AFR LOW" },
         { k: "afrSource",     label: "AFR DISPLAY" },
+        { k: "tireShow",      label: "TIRES" },
+        { k: "tirePressUnits",label: "TIRE PRESS UNITS" },
+        { k: "tireTempUnits", label: "TIRE TEMP UNITS" },
+        { k: "tireTempCold",  label: "TIRE TEMP COLD" },
+        { k: "tireTempHot",   label: "TIRE TEMP HOT" },
         { k: "nightlight",    label: "NIGHTLIGHT" },
         { k: "vshift",        label: "V-SHIFT" },
         { k: "exit",          label: "EXIT & SAVE" }
@@ -1401,6 +1544,11 @@ Item {
         if (k === "afrHigh")       return root.afrHigh.toFixed(2);
         if (k === "afrLow")        return root.afrLow.toFixed(2);
         if (k === "afrSource")     return root.afrSource === 0 ? "AFR" : root.afrSource === 1 ? "LAMBDA" : "OFF";
+        if (k === "tireShow")      return root.tireShow === 0 ? "OFF" : (root.tireShow === 1 ? "ON" : "AUTO");
+        if (k === "tirePressUnits") return root.tirePressUnits === 1 ? "BAR" : "PSI";
+        if (k === "tireTempUnits") return root.tireTempUnits === 1 ? "FAHRENHEIT" : "CELSIUS";
+        if (k === "tireTempCold")  return root.fmtTireTemp(root.tireTempCold);
+        if (k === "tireTempHot")   return root.fmtTireTemp(root.tireTempHot);
         if (k === "nightlight")    return String(root.nightlight) + " %";
         if (k === "vshift")        return (root.vShift > 0 ? "+" : "") + root.vShift + " px";
         if (k === "exit")          return "UP TO SAVE";
@@ -1433,6 +1581,11 @@ Item {
         else if (k === "afrHigh")     root.afrHigh = Math.max(0.8, Math.min(1.4, root.afrHigh + dir * 0.01));
         else if (k === "afrLow")      root.afrLow = Math.max(0.6, Math.min(1.2, root.afrLow + dir * 0.01));
         else if (k === "afrSource")   { root.afrSource = (root.afrSource + dir + 3) % 3; bg.requestPaint(); }
+        else if (k === "tireShow")     root.tireShow = ((root.tireShow + dir) % 3 + 3) % 3;
+        else if (k === "tirePressUnits") root.tirePressUnits = 1 - root.tirePressUnits;
+        else if (k === "tireTempUnits")  root.tireTempUnits  = 1 - root.tireTempUnits;
+        else if (k === "tireTempCold")   root.tireTempCold = Math.max(0, Math.min(Math.min(80, root.tireTempHot - 5), root.tireTempCold + dir));
+        else if (k === "tireTempHot")    root.tireTempHot  = Math.max(root.tireTempCold + 5, Math.min(150, root.tireTempHot + dir));
         else if (k === "nightlight")   root.nightlight = Math.max(10, Math.min(100, root.nightlight + dir * 5));
         else if (k === "vshift")       root.vShift = Math.max(-40, Math.min(40, root.vShift + dir * 2));
         root.settingsRev++;
@@ -1462,6 +1615,11 @@ Item {
         if (k === "afrHigh")       return "AFR warning above this (lean).";
         if (k === "afrLow")        return "AFR warning below this (rich).";
         if (k === "afrSource")     return "AFR readout: AFR, Lambda, or OFF.";
+        if (k === "tireShow")      return "Tire pressure / temp view. AUTO shows it only when TPMS data is available (IC7 6.03+, receiver set in the IC7 TPMS settings).";
+        if (k === "tirePressUnits") return "Tire pressure units (PSI or BAR).";
+        if (k === "tireTempUnits") return "Tire temperature units.";
+        if (k === "tireTempCold")  return "Tires show BLUE (cold) below this temperature, GREEN between cold and hot.";
+        if (k === "tireTempHot")   return "Tires show ORANGE (hot) above this temperature. Pressure alarms still flash RED.";
         if (k === "nightlight")    return "Display brightness (100% = full bright).";
         if (k === "vshift")        return "Move the whole dash up / down for your seating height.";
         if (k === "exit")          return "Save all settings and close the menu.";
