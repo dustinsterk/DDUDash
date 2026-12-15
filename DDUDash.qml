@@ -1148,7 +1148,8 @@ Item {
         // TIRES: top-down car, a tire at each corner, pressure + temp beside it.
         // Tire colour by temperature: blue cold, green in window, orange hot (dimmed while
         // last-known); grey not heard, flashing red pressure alarm;
-        // yellow edge = sensor battery low (CAN receiver). Body edge amber on tpms.warning.
+        // yellow edge + small battery icon = sensor battery low (CAN receiver only).
+        // Body edge amber on tpms.warning.
         // -------------------------------------------------------------
         Item {
             id: tirePanel
@@ -1179,7 +1180,9 @@ Item {
                     readonly property bool isRear:  index >= 2
                     readonly property int  st:  root.tireArr("statuses", index, 0)
                     readonly property bool alarm: root.tpmsLive && root.tireArr("alarms", index, 0) > 0
-                    readonly property bool lowBatt: root.tpmsLive && root.tireArr("lowBatteries", index, false) === true
+                    // sensor battery low is only reported by the CAN receiver
+                    readonly property bool lowBatt: root.tpmsLive && root.tp.source === "can"
+                                                    && root.tireArr("lowBatteries", index, false) === true
                     readonly property bool hasP: root.tpmsLive && root.tireArr("pressures", index, -1) >= 0
                     // temperature band colour: blue cold, green in the window, orange hot
                     readonly property int band: hasP ? root.tireTempBand(index) : 0
@@ -1211,6 +1214,17 @@ Item {
                         text: root.tirePressText(index)
                         color: parent.hasP ? parent.textCol : "#3d546e"
                         font.family: root.menuFont; font.bold: true; font.pixelSize: 14
+                    }
+                    // low sensor battery: small yellow battery on the temp line, outer edge
+                    Item {
+                        visible: parent.lowBatt
+                        x: parent.isRight ? 170 : 0
+                        y: (parent.isRear ? 46 : 16) + 3
+                        width: 13; height: 6
+                        Rectangle { x: 0; y: 0; width: 11; height: 6; radius: 1; color: "transparent"
+                                    border.color: "#ffcc00"; border.width: 1.5 }               // body
+                        Rectangle { x: 11; y: 2; width: 2; height: 2; color: "#ffcc00" }        // nub
+                        Rectangle { x: 2; y: 2; width: 2; height: 2; color: "#ffcc00" }         // low charge
                     }
                     // temperature
                     Text {
