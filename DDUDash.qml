@@ -202,6 +202,11 @@ Item {
         var v = (u === 1) ? (cVal * 9/5 + 32) : cVal;
         return Math.round(v) + (u === 1 ? "\u00B0F" : "\u00B0C");
     }
+    // number only (PEAKS table): the unit is already on the LIVE oil-pressure row
+    function fmtPressNum(psiVal, u) {
+        if (psiVal <= -1e8) return "--";
+        return (u === 1) ? (psiVal / 14.5038).toFixed(1) : String(Math.round(psiVal));
+    }
     function fmtPress(psiVal, u) {
         if (psiVal <= -1e8) return "--";
         var v = (u === 1) ? (psiVal / 14.5038) : psiVal;
@@ -360,8 +365,8 @@ Item {
             // Symmetrical Horizontal Dividers (y: 278)
             ctx.lineWidth = 1.0;
             ctx.strokeStyle = "#091e32";
-            ctx.beginPath(); ctx.moveTo(35, 278); ctx.lineTo(225, 278); ctx.stroke();
-            ctx.beginPath(); ctx.moveTo(575, 278); ctx.lineTo(765, 278); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(35, 288); ctx.lineTo(225, 288); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(575, 288); ctx.lineTo(765, 288); ctx.stroke();
 
             // 3. Central Tachometer Baseline Circular Track (9000 RPM Scale)
             var rIn = 108, rOut = 134;
@@ -383,7 +388,7 @@ Item {
 
             // Full Scale Numbers 0..9 (9000 RPM) & Radial Tick Marks
             var maxK = Math.max(1, Math.round(root.rpmmax / 1000));   // RPM LIMIT sets the scale
-            ctx.font = "bold 13px " + root.ff;
+            ctx.font = "bold 18px " + root.ff;
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
 
@@ -408,8 +413,8 @@ Item {
 
                 // Scale numbers (0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
                 if (!root.hideTachNums) {
-                    var tx = cx + (rOut + 22) * cos;
-                    var ty = cy + (rOut + 22) * sin;
+                    var tx = cx + (rOut + 24) * cos;
+                    var ty = cy + (rOut + 24) * sin;
                     ctx.fillStyle = isRed ? "#ff5555" : (isYellow ? "#ffdd44" : "#e1f0ff");
                     ctx.fillText(String(k), tx, ty);
                 }
@@ -657,7 +662,7 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             text: "rpm"
             color: root.engineOff ? "#3d546e" : root.accentLabel
-            font.family: root.menuFont; font.bold: true; font.pixelSize: 13
+            font.family: root.menuFont; font.bold: true; font.pixelSize: 15
         }
 
         // Giant Gear Character in Runway
@@ -692,11 +697,12 @@ Item {
             x: 0; y: 84
             text: "LIVE"
             color: "#ffffff"
-            font.family: root.menuFont; font.bold: true; font.pixelSize: 13
+            font.family: root.menuFont; font.bold: true; font.pixelSize: 15
             font.letterSpacing: 1
         }
 
-        // LIVE rows sit in a Column, so a gauge turned OFF closes up (no gap)
+        // LIVE rows sit in a Column, so a gauge turned OFF closes up (no gap).
+        // 180 px wide so the values clear the bracket line and the tach numbers.
         Column {
             x: 0; y: 112; width: 200
 
@@ -704,19 +710,19 @@ Item {
         // Row 1: IAT (Intake Air Temp / oiltempdata)
         // -------------------------------------------------------------
         Item {
-            width: 200; height: 40
+            width: 200; height: 41
             visible: root.showOilTemp
 
             Text {
-                x: 0; y: 2; width: 58
+                x: 0; y: 3; width: 110
                 text: "OIL TEMP"
                 color: root.accentLabel
-                font.family: root.menuFont; font.bold: true; font.pixelSize: 10
+                font.family: root.menuFont; font.bold: true; font.pixelSize: 13
             }
 
             // Snug 90px Segmented Bar (8 Segments)
             Item {
-                x: 60; y: 0; width: 74; height: 18
+                x: 0; y: 22; width: 180; height: 13
                 Rectangle {
                     anchors.fill: parent
                     color: "#051322"; border.color: "#0d3659"; border.width: 1; radius: 2
@@ -735,7 +741,7 @@ Item {
                     Repeater {
                         model: 8
                         Rectangle {
-                            width: 7; height: 12; radius: 1
+                            width: 20; height: 9; radius: 1
                             readonly property bool isLit: index < parent.parent.activeSegs
                             readonly property bool isWarn: root.oiltemp >= root.oilTempHigh
                             color: isLit ? (isWarn ? "#ff3344" : root.accent) : "#081829"
@@ -748,35 +754,31 @@ Item {
 
             // Numeric Value readout positioned right beside bar
             Text {
-                x: 142; y: 2; width: 44
+                x: 80; y: -1; width: 100
                 text: fmtTemp(root.oiltemp, root.oilTempUnits)
                 color: (root.oiltemp >= root.oilTempHigh) ? "#ff4444" : "#ffffff"
-                font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                font.family: root.menuFont; font.bold: true; font.pixelSize: 18
                 horizontalAlignment: Text.AlignRight
             }
-
-            // Min / Max indicators
-            Text { x: 60; y: 20; text: "C"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 9; font.bold: true }
-            Text { x: 126; y: 20; text: "H"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 9; font.bold: true }
         }
 
         // -------------------------------------------------------------
         // Row 2: COOLANT (Watertemp data)
         // -------------------------------------------------------------
         Item {
-            width: 200; height: 40
+            width: 200; height: 41
             visible: root.showCoolant
 
             Text {
-                x: 0; y: 2; width: 58
+                x: 0; y: 3; width: 110
                 text: "COOLANT"
                 color: root.accentLabel
-                font.family: root.menuFont; font.bold: true; font.pixelSize: 10
+                font.family: root.menuFont; font.bold: true; font.pixelSize: 13
             }
 
             // Snug 90px Segmented Bar (8 Segments)
             Item {
-                x: 60; y: 0; width: 74; height: 18
+                x: 0; y: 22; width: 180; height: 13
                 Rectangle {
                     anchors.fill: parent
                     color: "#051322"; border.color: "#0d3659"; border.width: 1; radius: 2
@@ -795,7 +797,7 @@ Item {
                     Repeater {
                         model: 8
                         Rectangle {
-                            width: 7; height: 12; radius: 1
+                            width: 20; height: 9; radius: 1
                             readonly property bool isLit: index < parent.parent.activeSegs
                             readonly property bool isWarn: root.watertemp >= root.coolantHigh
                             color: isLit ? (isWarn ? "#ff3344" : root.accent) : "#081829"
@@ -808,15 +810,12 @@ Item {
 
             // Numeric Value readout
             Text {
-                x: 142; y: 2; width: 44
+                x: 80; y: -1; width: 100
                 text: fmtTemp(root.watertemp, root.tempunits)
                 color: (root.watertemp >= root.coolantHigh) ? "#ff4444" : "#ffffff"
-                font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                font.family: root.menuFont; font.bold: true; font.pixelSize: 18
                 horizontalAlignment: Text.AlignRight
             }
-
-            Text { x: 60; y: 20; text: "C"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 9; font.bold: true }
-            Text { x: 126; y: 20; text: "H"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 9; font.bold: true }
         }
 
         // -------------------------------------------------------------
@@ -824,18 +823,18 @@ Item {
         // running, or above HIGH). Hidden when OIL PRESS UNITS is OFF.
         // -------------------------------------------------------------
         Item {
-            width: 200; height: 40
+            width: 200; height: 41
             visible: root.showOilPress
             readonly property bool warn: (!root.engineOff && root.oilpress < root.oilPressLow) || root.oilpress > root.oilPressHigh
 
             Text {
-                x: 0; y: 2; width: 58
+                x: 0; y: 3; width: 110
                 text: "OIL PRESS"
                 color: root.accentLabel
-                font.family: root.menuFont; font.bold: true; font.pixelSize: 10
+                font.family: root.menuFont; font.bold: true; font.pixelSize: 13
             }
             Item {
-                x: 60; y: 0; width: 74; height: 18
+                x: 0; y: 22; width: 180; height: 13
                 Rectangle {
                     anchors.fill: parent
                     color: "#051322"; border.color: "#0d3659"; border.width: 1; radius: 2
@@ -851,7 +850,7 @@ Item {
                     Repeater {
                         model: 8
                         Rectangle {
-                            width: 7; height: 12; radius: 1
+                            width: 20; height: 9; radius: 1
                             readonly property bool isLit: index < parent.parent.activeSegs
                             color: isLit ? (parent.parent.parent.warn ? "#ff3344" : root.accent) : "#081829"
                             border.color: isLit ? "#ffffff" : "transparent"
@@ -861,33 +860,31 @@ Item {
                 }
             }
             Text {
-                x: 142; y: 2; width: 44
+                x: 80; y: -1; width: 100
                 text: fmtPress(root.oilPressShown, root.oilPressUnits)
                 color: parent.warn ? "#ff4444" : "#ffffff"
-                font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                font.family: root.menuFont; font.bold: true; font.pixelSize: 18
                 horizontalAlignment: Text.AlignRight
             }
-            Text { x: 60; y: 20; text: "0"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 9; font.bold: true }
-            Text { x: 126; y: 20; text: "H"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 9; font.bold: true }
         }
 
         // -------------------------------------------------------------
         // Row 4: AFR / LAMBDA (O2 data)
         // -------------------------------------------------------------
         Item {
-            width: 200; height: 40
+            width: 200; height: 41
             visible: root.showAfr
 
             Text {
-                x: 0; y: 2; width: 58
+                x: 0; y: 3; width: 110
                 text: root.afrSource === 1 ? "LAMBDA" : "AFR"
                 color: root.accentLabel
-                font.family: root.menuFont; font.bold: true; font.pixelSize: 10
+                font.family: root.menuFont; font.bold: true; font.pixelSize: 13
             }
 
             // Snug 90px Segmented Bar (8 Segments)
             Item {
-                x: 60; y: 0; width: 74; height: 18
+                x: 0; y: 22; width: 180; height: 13
                 Rectangle {
                     anchors.fill: parent
                     color: "#051322"; border.color: "#0d3659"; border.width: 1; radius: 2
@@ -909,7 +906,7 @@ Item {
                     Repeater {
                         model: 8
                         Rectangle {
-                            width: 7; height: 12; radius: 1
+                            width: 20; height: 9; radius: 1
                             readonly property bool isLit: index < parent.parent.activeSegs
                             readonly property bool isWarn: {
                                 var curL = root.afr / 14.7;
@@ -923,18 +920,11 @@ Item {
 
             // Numeric Value readout
             Text {
-                x: 142; y: 2; width: 44
+                x: 80; y: -1; width: 100
                 text: root.afrSource === 1 ? (root.afr / 14.7).toFixed(2) : root.afr.toFixed(1)
                 color: "#ffffff"
-                font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                font.family: root.menuFont; font.bold: true; font.pixelSize: 18
                 horizontalAlignment: Text.AlignRight
-            }
-
-            Row {
-                x: 60; y: 20; width: 74; height: 12
-                Text { width: 25; text: "0.80"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 8; font.bold: true; horizontalAlignment: Text.AlignLeft }
-                Text { width: 24; text: "1.00"; color: "#ffffff"; font.family: root.menuFont; font.pixelSize: 8; font.bold: true; horizontalAlignment: Text.AlignHCenter }
-                Text { width: 25; text: "1.20"; color: "#2d618c"; font.family: root.menuFont; font.pixelSize: 8; font.bold: true; horizontalAlignment: Text.AlignRight }
             }
         }
 
@@ -945,14 +935,14 @@ Item {
         // -------------------------------------------------------------
         Item {
             id: fuelPod
-            x: 0; y: 290; width: 200; height: 124
+            x: 0; y: 298; width: 200; height: 124
 
             Text {
                 anchors.top: parent.top; anchors.topMargin: 0
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: "FUEL"
                 color: "#ffffff"
-                font.family: root.menuFont; font.bold: true; font.pixelSize: 12
+                font.family: root.menuFont; font.bold: true; font.pixelSize: 14
                 font.letterSpacing: 1
             }
 
@@ -1018,7 +1008,7 @@ Item {
             x: 0; y: 84
             text: "PEAKS"
             color: "#ffffff"
-            font.family: root.menuFont; font.bold: true; font.pixelSize: 13
+            font.family: root.menuFont; font.bold: true; font.pixelSize: 15
             font.letterSpacing: 1
         }
 
@@ -1032,115 +1022,115 @@ Item {
 
             // Column headers
             Text { x: 20;  y: 0; text: "";      color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 8 }
-            Text { x: 88; y: 0; text: "LOW";   color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 8; horizontalAlignment: Text.AlignRight; width: 50 }
-            Text { x: 146; y: 0; text: "HIGH";  color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 8; horizontalAlignment: Text.AlignRight; width: 50 }
+            Text { x: 80; y: -2; text: "LOW";   color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 10; horizontalAlignment: Text.AlignRight; width: 60 }
+            Text { x: 140; y: -2; text: "HIGH";  color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 10; horizontalAlignment: Text.AlignRight; width: 60 }
 
             // Divider
-            Rectangle { x: 20; y: 12; width: 184; height: 1; color: "#0d3659" }
+            Rectangle { x: 0; y: 12; width: 200; height: 1; color: "#0d3659" }
 
             // Rows sit in a Column, so a row turned OFF closes up (no gap)
             Column {
                 id: peakRows
                 x: 0; y: 16; width: 200
                 Item {
-                    width: 200; height: 18
+                    width: 200; height: 20
                 // Row 1: RPM
-                Text { x: 20;  y: 2; text: "RPM";  color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 11 }
+                Text { x: 0;  y: 2; text: "RPM";  color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 13 }
                 Text {
-                    x: 88; y: 0; width: 50
+                    x: 80; y: 1; width: 60
                     text: root.peakRpmMin < 1e8 ? String(Math.round(root.peakRpmMin)) : "--"
-                    color: "#8aa5c7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                    color: "#8aa5c7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 13
                     horizontalAlignment: Text.AlignRight
                 }
                 Text {
-                    x: 146; y: 0; width: 50
+                    x: 140; y: 1; width: 60
                     text: root.peakRpm > 0 ? String(Math.round(root.peakRpm)) : "--"
-                    color: "#ffffff"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                    color: "#ffffff"; font.family: root.menuFont; font.bold: true; font.pixelSize: 13
                     horizontalAlignment: Text.AlignRight
                 }
-                    Rectangle { x: 20; y: 15; width: 162; height: 1; color: "#051322" }
+                    Rectangle { x: 0; y: 18; width: 200; height: 1; color: "#051322" }
                 }
                 Item {
-                    width: 200; height: 18
+                    width: 200; height: 20
                 // Row 2: SPEED
-                Text { x: 20;  y: 2; text: "SPEED"; color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 11 }
+                Text { x: 0;  y: 2; text: "SPEED"; color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 13 }
                 Text {
-                    x: 88; y: 0; width: 50
+                    x: 80; y: 1; width: 60
                     text: root.peakSpeedMin < 1e8 ? String(Math.round(root.speedunits === 0 ? root.peakSpeedMin : root.peakSpeedMin * 0.621371)) : "--"
-                    color: "#8aa5c7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                    color: "#8aa5c7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 13
                     horizontalAlignment: Text.AlignRight
                 }
                 Text {
-                    x: 146; y: 0; width: 50
+                    x: 140; y: 1; width: 60
                     text: root.peakSpeed > 0 ? String(Math.round(root.speedunits === 0 ? root.peakSpeed : root.peakSpeed * 0.621371)) : "--"
-                    color: "#ffffff"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                    color: "#ffffff"; font.family: root.menuFont; font.bold: true; font.pixelSize: 13
                     horizontalAlignment: Text.AlignRight
                 }
-                    Rectangle { x: 20; y: 15; width: 162; height: 1; color: "#051322" }
+                    Rectangle { x: 0; y: 18; width: 200; height: 1; color: "#051322" }
                 }
                 Item {
-                    width: 200; height: 18
+                    width: 200; height: 20
                     visible: root.showOilTemp
                 // Row 3: IAT
-                Text { x: 20;  y: 2; text: "OIL TEMP";  color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 11 }
+                Text { x: 0;  y: 2; text: "OIL TEMP";  color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 13 }
                 Text {
-                    x: 88; y: 0; width: 50
+                    x: 80; y: 1; width: 60
                     text: root.peakOilTempMin < 1e8 ? fmtTemp(root.peakOilTempMin, root.oilTempUnits) : "--"
-                    color: "#8aa5c7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                    color: "#8aa5c7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 13
                     horizontalAlignment: Text.AlignRight
                 }
                 Text {
-                    x: 146; y: 0; width: 50
+                    x: 140; y: 1; width: 60
                     text: root.peakOilTemp > -1e8 ? fmtTemp(root.peakOilTemp, root.oilTempUnits) : "--"
                     color: (root.peakOilTemp >= root.oilTempHigh) ? "#ff4444" : "#ffffff"
-                    font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                    font.family: root.menuFont; font.bold: true; font.pixelSize: 13
                     horizontalAlignment: Text.AlignRight
                 }
-                    Rectangle { x: 20; y: 15; width: 162; height: 1; color: "#051322" }
+                    Rectangle { x: 0; y: 18; width: 200; height: 1; color: "#051322" }
                 }
                 Item {
-                    width: 200; height: 18
+                    width: 200; height: 20
                     visible: root.showOilPress
-                    Text { x: 20;  y: 2; text: "OIL PRESS"; color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 11 }
+                    Text { x: 0;  y: 2; text: "OIL PRESS"; color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 13 }
                     Text {
-                        x: 88; y: 0; width: 50
-                        text: root.peakOilPressMin < 1e8 ? fmtPress(root.peakOilPressMin, root.oilPressUnits) : "--"
+                        x: 80; y: 1; width: 60
+                        text: root.peakOilPressMin < 1e8 ? fmtPressNum(root.peakOilPressMin, root.oilPressUnits) : "--"
                         color: (root.peakOilPressMin < root.oilPressLow) ? "#ff4444" : "#8aa5c7"
-                        font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                        font.family: root.menuFont; font.bold: true; font.pixelSize: 13
                         horizontalAlignment: Text.AlignRight
                     }
                     Text {
-                        x: 146; y: 0; width: 50
-                        text: root.peakOilPressMax > -1e8 ? fmtPress(root.peakOilPressMax, root.oilPressUnits) : "--"
+                        x: 140; y: 1; width: 60
+                        text: root.peakOilPressMax > -1e8 ? fmtPressNum(root.peakOilPressMax, root.oilPressUnits) : "--"
                         color: (root.peakOilPressMax > root.oilPressHigh) ? "#ff4444" : "#ffffff"
-                        font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                        font.family: root.menuFont; font.bold: true; font.pixelSize: 13
                         horizontalAlignment: Text.AlignRight
                     }
-                    Rectangle { x: 20; y: 15; width: 162; height: 1; color: "#051322" }
+                    Rectangle { x: 0; y: 18; width: 200; height: 1; color: "#051322" }
                 }
                 Item {
-                    width: 200; height: 18
+                    width: 200; height: 20
                     visible: root.showAfr
                 // Row 4: λ / AFR
-                Text { x: 20;  y: 2; text: root.afrSource === 1 ? "\u03BB" : "AFR"; color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 11 }
+                Text { x: 0;  y: 2; text: root.afrSource === 1 ? "\u03BB" : "AFR"; color: root.accentLabel; font.family: root.menuFont; font.bold: true; font.pixelSize: 13 }
                 Text {
-                    x: 88; y: 0; width: 50
+                    x: 80; y: 1; width: 60
                     text: root.peakAfrMin < 1e8 ? (root.afrSource === 1 ? (root.peakAfrMin / 14.7).toFixed(2) : root.peakAfrMin.toFixed(1)) : "--"
-                    color: "#8aa5c7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                    color: "#8aa5c7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 13
                     horizontalAlignment: Text.AlignRight
                 }
                 Text {
-                    x: 146; y: 0; width: 50
+                    x: 140; y: 1; width: 60
                     text: root.peakAfrMax > -1e8 ? (root.afrSource === 1 ? (root.peakAfrMax / 14.7).toFixed(2) : root.peakAfrMax.toFixed(1)) : "--"
-                    color: "#ffffff"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                    color: "#ffffff"; font.family: root.menuFont; font.bold: true; font.pixelSize: 13
                     horizontalAlignment: Text.AlignRight
                 }
-                    Rectangle { x: 20; y: 15; width: 162; height: 1; color: "#051322" }
+                    Rectangle { x: 0; y: 18; width: 200; height: 1; color: "#051322" }
                 }
             }
 
             // Bottom divider
-            Rectangle { x: 20; y: peakRows.y + peakRows.height - 3; width: 162; height: 1; color: "#0d3659" }
+            Rectangle { x: 0; y: peakRows.y + peakRows.height - 2; width: 200; height: 1; color: "#0d3659" }
         }
 
 
@@ -1252,14 +1242,14 @@ Item {
         // -------------------------------------------------------------
         Item {
             id: speedPod
-            x: 0; y: 290; width: 200; height: 124
+            x: 0; y: 298; width: 200; height: 124
 
             Text {
                 anchors.top: parent.top; anchors.topMargin: 0
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: "SPEED"
                 color: root.accentLabel
-                font.family: root.menuFont; font.bold: true; font.pixelSize: 12
+                font.family: root.menuFont; font.bold: true; font.pixelSize: 14
                 font.letterSpacing: 1
             }
 
@@ -1299,19 +1289,19 @@ Item {
 
             // Battery Outline Icon
             Rectangle {
-                x: 0; y: 4; width: 22; height: 13; color: "transparent"
+                x: 0; y: 3; width: 26; height: 15; color: "transparent"
                 border.color: parent.warn ? "#ff4444" : root.accent; border.width: 1.5; radius: 1
             }
             Rectangle {
-                x: 22; y: 7; width: 2; height: 7
+                x: 26; y: 7; width: 3; height: 7
                 color: parent.warn ? "#ff4444" : root.accent
             }
             // Battery Voltage Text
             Text {
-                x: 30; y: 2
+                x: 36; y: -2
                 text: root.batteryShown > 0 ? root.batteryShown.toFixed(1) + "V" : "--.-V"
                 color: parent.warn ? "#ff6666" : "#ffffff"
-                font.family: root.menuFont; font.bold: true; font.pixelSize: 14
+                font.family: root.menuFont; font.bold: true; font.pixelSize: 18
             }
         }
 
@@ -1355,17 +1345,17 @@ Item {
         Item {
             anchors.right: parent.right; anchors.rightMargin: 24
             anchors.verticalCenter: parent.verticalCenter
-            width: 130; height: 34
+            width: 170; height: 38
 
             Text {
                 anchors.right: parent.right; y: 0
                 text: "ODO " + Math.floor(root.odometer * root.distFactor) + root.distUnit
-                color: "#c9d6ee"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                color: "#c9d6ee"; font.family: root.menuFont; font.bold: true; font.pixelSize: 14
             }
             Text {
-                anchors.right: parent.right; y: 16
+                anchors.right: parent.right; y: 19
                 text: "TRIP " + (Math.floor(root.tripmeter * root.distFactor * 10) / 10).toFixed(1) + root.distUnit
-                color: "#8aa5c7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 11
+                color: "#8aa5c7"; font.family: root.menuFont; font.bold: true; font.pixelSize: 14
             }
         }
     }
