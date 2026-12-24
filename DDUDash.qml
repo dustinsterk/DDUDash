@@ -84,7 +84,10 @@ Item {
                          if (rpm > 500 && oilpress < peakOilPressMin) peakOilPressMin = oilpress; }   // engine running only
 
     property real afr:       d ? (d.o2data * 14.7)  : 0      // native lambda -> AFR
-    property real battery:   d ? d.batteryvoltagedata : 0    // volts
+    // BATTERY OFFSET corrects the IC7's voltage reading to match a meter at the battery;
+    // it is applied here, so the readout and the HIGH/LOW warnings all use it
+    property real batteryRaw: d ? d.batteryvoltagedata : 0    // volts, as reported
+    property real battery:   batteryRaw > 0 ? batteryRaw + batteryOffset : 0
     property real batteryShown: 0
 
     // ---- TIRES (TPMS, IC7 firmware 6.03+) ------------------------------------
@@ -156,6 +159,7 @@ Item {
     property int  oilPressUnits: 0     // 0 = PSI, 1 = BAR, 2 = OFF
     property real batteryHigh:   14.8
     property real batteryLow:    11.8
+    property real batteryOffset: 0.0     // volts added to the reading (-2.0 .. +2.0)
     property real afrHigh:       1.02   // Lambda limits
     property real afrLow:        0.82
     property int  nightlight:    100
@@ -1456,6 +1460,7 @@ Item {
             root.oilPressUnits  = gI("oilPressUnits",  root.oilPressUnits);
             root.batteryHigh    = gF("batteryHigh",    root.batteryHigh);
             root.batteryLow     = gF("batteryLow",     root.batteryLow);
+            root.batteryOffset  = Math.round(Math.max(-2, Math.min(2, gF("batteryOffset", root.batteryOffset))) * 10) / 10;
             root.afrHigh        = gF("afrHigh",        root.afrHigh);
             root.afrLow         = gF("afrLow",         root.afrLow);
             root.nightlight     = gI("nightlight",     root.nightlight);
@@ -1545,6 +1550,7 @@ Item {
                 "oilPressUnits="    + root.oilPressUnits          + "\n" +
                 "batteryHigh="      + root.batteryHigh.toFixed(1) + "\n" +
                 "batteryLow="       + root.batteryLow.toFixed(1)  + "\n" +
+                "batteryOffset="    + root.batteryOffset.toFixed(1) + "\n" +
                 "afrHigh="          + root.afrHigh.toFixed(2)     + "\n" +
                 "afrLow="           + root.afrLow.toFixed(2)      + "\n" +
                 "nightlight="       + root.nightlight             + "\n" +
@@ -1629,6 +1635,7 @@ Item {
         { k: "oilPressUnits", label: "OIL PRESS UNITS" },
         { k: "batteryHigh",   label: "BATTERY HIGH" },
         { k: "batteryLow",    label: "BATTERY LOW" },
+        { k: "batteryOffset", label: "BATTERY OFFSET" },
         { k: "afrHigh",       label: "AFR HIGH" },
         { k: "afrLow",        label: "AFR LOW" },
         { k: "afrSource",     label: "AFR DISPLAY" },
@@ -1669,6 +1676,7 @@ Item {
         if (k === "oilPressUnits") return root.oilPressUnits === 0 ? "PSI" : root.oilPressUnits === 1 ? "BAR" : "OFF";
         if (k === "batteryHigh")   return root.batteryHigh.toFixed(1) + " V";
         if (k === "batteryLow")    return root.batteryLow.toFixed(1) + " V";
+        if (k === "batteryOffset") return (root.batteryOffset > 0 ? "+" : "") + root.batteryOffset.toFixed(1) + " V";
         if (k === "afrHigh")       return root.afrHigh.toFixed(2);
         if (k === "afrLow")        return root.afrLow.toFixed(2);
         if (k === "afrSource")     return root.afrSource === 0 ? "AFR" : root.afrSource === 1 ? "LAMBDA" : "OFF";
@@ -1706,6 +1714,7 @@ Item {
         else if (k === "oilPressUnits") { root.oilPressUnits = (root.oilPressUnits + dir + 3) % 3; bg.requestPaint(); }
         else if (k === "batteryHigh") root.batteryHigh = Math.max(12.0, Math.min(16.0, root.batteryHigh + dir * 0.1));
         else if (k === "batteryLow")  root.batteryLow = Math.max(9.0, Math.min(13.0, root.batteryLow + dir * 0.1));
+        else if (k === "batteryOffset") root.batteryOffset = Math.round(Math.max(-2, Math.min(2, root.batteryOffset + dir * 0.1)) * 10) / 10;
         else if (k === "afrHigh")     root.afrHigh = Math.max(0.8, Math.min(1.4, root.afrHigh + dir * 0.01));
         else if (k === "afrLow")      root.afrLow = Math.max(0.6, Math.min(1.2, root.afrLow + dir * 0.01));
         else if (k === "afrSource")   { root.afrSource = (root.afrSource + dir + 3) % 3; bg.requestPaint(); }
@@ -1740,6 +1749,7 @@ Item {
         if (k === "oilPressUnits") return "Oil-pressure units for the LIVE oil-pressure bar (or OFF to hide it).";
         if (k === "batteryHigh")   return "Battery warning above this voltage.";
         if (k === "batteryLow")    return "Battery warning below this voltage.";
+        if (k === "batteryOffset") return "Added to the IC7's battery reading so it matches a meter at the battery (-2.0 to +2.0 V).";
         if (k === "afrHigh")       return "AFR warning above this (lean).";
         if (k === "afrLow")        return "AFR warning below this (rich).";
         if (k === "afrSource")     return "AFR readout: AFR, Lambda, or OFF.";
