@@ -81,7 +81,10 @@ Item {
                          if (oilpress < peakOilPressMin) peakOilPressMin = oilpress; }
 
     property real afr:       d ? (d.o2data * 14.7)  : 0      // native lambda -> AFR
-    property real battery:   d ? d.batteryvoltagedata : 0    // volts
+    // BATTERY OFFSET trims the IC7's own reading to match a meter on the battery;
+    // the display, limits and alarm all use the trimmed figure (0 V = no data)
+    property real batteryRaw: d ? d.batteryvoltagedata : 0   // volts, as reported
+    property real battery:   batteryRaw > 0 ? batteryRaw + batteryOffset : 0
     property real batteryShown: 0
 
     // =======================================================================
@@ -108,11 +111,25 @@ Item {
     property real oilTempHigh:   75    // °C
     property real oilTempLow:    10    // °C
     property int  oilTempUnits:  0     // 0 = °C, 1 = °F, 2 = OFF
+    // TEMP INPUT: what is wired to the IC7 oil-temp channel. Each choice keeps its
+    // own limits: oilTempHigh/Low are the live pair, altTempHigh/Low the other one's.
+    property int  tempInput:     0     // 0 = IAT, 1 = OIL TEMP
+    property real altTempHigh:   130   // °C
+    property real altTempLow:    40    // °C
+    readonly property bool isOil: tempInput === 1
+    readonly property string tempName: isOil ? "OIL TEMP" : "IAT"
+    function toggleTempInput() {
+        var h = oilTempHigh, l = oilTempLow;
+        oilTempHigh = altTempHigh; oilTempLow = altTempLow;
+        altTempHigh = h; altTempLow = l;
+        tempInput = isOil ? 0 : 1;
+    }
     property real oilPressHigh:  90    // PSI
     property real oilPressLow:   15    // PSI
     property int  oilPressUnits: 0     // 0 = PSI, 1 = BAR, 2 = OFF
     property real batteryHigh:   14.8
     property real batteryLow:    11.8
+    property real batteryOffset: 0.0   // volts added to the reading (-2.0 .. +2.0)
     property real afrHigh:       1.02   // Lambda limits
     property real afrLow:        0.82
     property int  nightlight:    100
@@ -229,7 +246,7 @@ Item {
         if (!engineRunning) return a;
         if ((inputs & 0x200) !== 0)      a.push("OIL PRESSURE");
         if (watertemp >= coolantHigh)    a.push("COOLANT " + fmtTemp(watertemp, tempunits));
-        if (showOilTemp && oiltemp >= oilTempHigh) a.push("IAT " + fmtTemp(oiltemp, oilTempUnits));
+        if (showOilTemp && oiltemp >= oilTempHigh) a.push(tempName + " " + fmtTemp(oiltemp, oilTempUnits));
         if (batteryShown > 0 && (batteryShown < batteryLow || batteryShown > batteryHigh))
             a.push("BATTERY " + batteryShown.toFixed(1) + "V");
         return a;
@@ -452,14 +469,14 @@ Item {
 
             Text {
                 readonly property bool sym: bar.lam && root.afrSource === 1
-                visible: bar.iat || bar.lam
+                visible: (bar.iat && !root.isOil) || bar.lam
                 anchors.right: parent.left; anchors.rightMargin: sym ? 11 : 8; anchors.verticalCenter: parent.verticalCenter
                 text: bar.iat ? "IAT" : sym ? "\u03BB" : "AFR"
                 color: "#ffffff"; font.family: sym ? root.arrowFont : root.uiFont; font.pixelSize: sym ? 22 : 14
             }
             Image {
-                visible: !bar.iat && !bar.lam
-                source: "assets/ddu_thermo.png"
+                visible: !bar.lam && (!bar.iat || root.isOil)
+                source: bar.iat ? "assets/ddu_oil.png" : "assets/ddu_thermo.png"
                 anchors.right: parent.left; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
             }
 
@@ -524,7 +541,7 @@ Item {
                     : index === 1 ? ({ label: "SPEED", cy: 172,
                   lo: root.peakSpeedMin < 1e8 ? root.peakSpeedText(root.peakSpeedMin) : "--",
                   hi: root.peakSpeed > 0 ? root.peakSpeedText(root.peakSpeed) : "--", warn: false })
-                    : index === 2 ? ({ label: "IAT",   cy: 211,
+                    : index === 2 ? ({ label: root.isOil ? "OIL" : "IAT",   cy: 211,
                   lo: root.peakOilTempMin < 1e8 ? root.fmtDeg(root.peakOilTempMin, root.oilTempUnits) : "--",
                   hi: root.peakOilTemp > -1e8 ? root.fmtDeg(root.peakOilTemp, root.oilTempUnits) : "--",
                   warn: root.peakOilTemp >= root.oilTempHigh })
@@ -548,7 +565,7 @@ Item {
         Repeater {
             model: 4     // fixed rows; only the texts rebind as values move
             Item {
-                readonly property var r: index === 0 ? ({ label: "IAT",     show: root.showOilTemp, val: root.fmtTemp(root.oiltemp, root.oilTempUnits),    warn: root.oiltemp >= root.oilTempHigh })
+                readonly property var r: index === 0 ? ({ label: root.tempName, show: root.showOilTemp, val: root.fmtTemp(root.oiltemp, root.oilTempUnits),    warn: root.oiltemp >= root.oilTempHigh })
                     : index === 1 ? ({ label: "COOLANT", show: true,             val: root.fmtTemp(root.watertemp, root.tempunits),     warn: root.watertemp >= root.coolantHigh })
                     : index === 2 ? ({ label: root.afrSource === 1 ? "LAMBDA" : "AFR", show: root.showAfr, val: root.peakAfrText(root.afr),
                   warn: root.engineRunning && (root.afr / 14.7 < root.afrLow || root.afr / 14.7 > root.afrHigh) })
@@ -690,8 +707,14 @@ Item {
         root.peakShowOilTemp  = pI(rline(34), root.peakShowOilTemp  ? 1 : 0) !== 0;
         root.peakShowOilPress = pI(rline(35), root.peakShowOilPress ? 1 : 0) !== 0;
         root.peakShowCoolant  = pI(rline(36), root.peakShowCoolant  ? 1 : 0) !== 0;
+        // lines 37+ are missing from older files, which then keep the defaults
+        root.tempInput     = pI(rline(37), root.tempInput) === 1 ? 1 : 0;
+        root.batteryOffset = clampOffset(pF(rline(38), root.batteryOffset));
+        root.altTempHigh   = pF(rline(39), root.altTempHigh);
+        root.altTempLow    = pF(rline(40), root.altTempLow);
         return found;
     }
+    function clampOffset(v) { return isNaN(v) ? 0 : Math.round(Math.max(-2, Math.min(2, v)) * 10) / 10; }
     function saveConfig() {
         try {
             var vals = [root.red, root.green, root.blue, root.rpmredline, root.rpmmax,
@@ -706,7 +729,9 @@ Item {
                         (root.showPeakGauge ? 1 : 0), root.peakGaugePosition,
                         (root.peakShowRpm ? 1 : 0), (root.peakShowSpeed ? 1 : 0),
                         (root.peakShowAfr ? 1 : 0), (root.peakShowOilTemp ? 1 : 0),
-                        (root.peakShowOilPress ? 1 : 0), (root.peakShowCoolant ? 1 : 0)];
+                        (root.peakShowOilPress ? 1 : 0), (root.peakShowCoolant ? 1 : 0),
+                        root.tempInput, root.batteryOffset.toFixed(1),
+                        root.altTempHigh.toFixed(1), root.altTempLow.toFixed(1)];
             var out = "";
             for (var i = 0; i < vals.length; i++) out += String(vals[i]) + "\n";
             cfg.open();
@@ -763,14 +788,16 @@ Item {
         { k: "fuelHigh",      label: "FUEL HIGH" },
         { k: "fuelLow",       label: "FUEL LOW" },
         { k: "fuelDamp",      label: "FUEL DAMP" },
-        { k: "oilTempHigh",   label: "IAT HIGH" },
-        { k: "oilTempLow",    label: "IAT LOW" },
-        { k: "oilTempUnits",  label: "IAT UNITS" },
+        { k: "tempInput",     label: "TEMP INPUT" },
+        { k: "oilTempHigh",   label: "HIGH" },
+        { k: "oilTempLow",    label: "LOW" },
+        { k: "oilTempUnits",  label: "UNITS" },
         { k: "oilPressHigh",  label: "OIL PRESS HIGH" },
         { k: "oilPressLow",   label: "OIL PRESS LOW" },
         { k: "oilPressUnits", label: "OIL PRESS UNITS" },
         { k: "batteryHigh",   label: "BATTERY HIGH" },
         { k: "batteryLow",    label: "BATTERY LOW" },
+        { k: "batteryOffset", label: "BATTERY OFFSET" },
         { k: "afrHigh",       label: "AFR HIGH" },
         { k: "afrLow",        label: "AFR LOW" },
         { k: "afrSource",     label: "AFR DISPLAY" },
@@ -793,6 +820,7 @@ Item {
         if (k === "fuelHigh")      return String(root.fuelHigh) + " %";
         if (k === "fuelLow")       return String(root.fuelLow) + " %";
         if (k === "fuelDamp")      return String(root.fuelDamp);
+        if (k === "tempInput")     return root.tempName;
         if (k === "oilTempHigh")   return root.oilTempHigh.toFixed(0) + " C";
         if (k === "oilTempLow")    return root.oilTempLow.toFixed(0) + " C";
         if (k === "oilTempUnits")  return root.oilTempUnits === 0 ? "CELSIUS" : root.oilTempUnits === 1 ? "FAHRENHEIT" : "OFF";
@@ -801,6 +829,9 @@ Item {
         if (k === "oilPressUnits") return root.oilPressUnits === 0 ? "PSI" : root.oilPressUnits === 1 ? "BAR" : "OFF";
         if (k === "batteryHigh")   return root.batteryHigh.toFixed(1) + " V";
         if (k === "batteryLow")    return root.batteryLow.toFixed(1) + " V";
+        // offset row also shows the resulting voltage, to set it against a meter
+        if (k === "batteryOffset") return (root.batteryOffset > 0 ? "+" : "") + root.batteryOffset.toFixed(1) + " V"
+                                          + (root.battery > 0 ? "  (" + root.battery.toFixed(1) + " V)" : "");
         if (k === "afrHigh")       return root.afrHigh.toFixed(2);
         if (k === "afrLow")        return root.afrLow.toFixed(2);
         if (k === "afrSource")     return root.afrSource === 0 ? "AFR" : root.afrSource === 1 ? "LAMBDA" : "OFF";
@@ -824,6 +855,7 @@ Item {
         else if (k === "fuelHigh")    root.fuelHigh = Math.max(50, Math.min(100, root.fuelHigh + dir * 5));
         else if (k === "fuelLow")     root.fuelLow = Math.max(5, Math.min(40, root.fuelLow + dir));
         else if (k === "fuelDamp")    root.fuelDamp = Math.max(0, Math.min(9, root.fuelDamp + dir));
+        else if (k === "tempInput")   toggleTempInput();
         else if (k === "oilTempHigh") root.oilTempHigh = Math.max(40, Math.min(160, root.oilTempHigh + dir));
         else if (k === "oilTempLow")  root.oilTempLow = Math.max(0, Math.min(100, root.oilTempLow + dir));
         else if (k === "oilTempUnits") { root.oilTempUnits = (root.oilTempUnits + dir + 3) % 3; }
@@ -832,6 +864,7 @@ Item {
         else if (k === "oilPressUnits") { root.oilPressUnits = (root.oilPressUnits + dir + 3) % 3; }
         else if (k === "batteryHigh") root.batteryHigh = Math.max(12.0, Math.min(16.0, root.batteryHigh + dir * 0.1));
         else if (k === "batteryLow")  root.batteryLow = Math.max(9.0, Math.min(13.0, root.batteryLow + dir * 0.1));
+        else if (k === "batteryOffset") root.batteryOffset = clampOffset(root.batteryOffset + dir * 0.1);
         else if (k === "afrHigh")     root.afrHigh = Math.max(0.8, Math.min(1.4, root.afrHigh + dir * 0.01));
         else if (k === "afrLow")      root.afrLow = Math.max(0.6, Math.min(1.2, root.afrLow + dir * 0.01));
         else if (k === "afrSource")   { root.afrSource = (root.afrSource + dir + 3) % 3; }
@@ -943,7 +976,8 @@ Item {
                     Text {
                         anchors.left: parent.left; anchors.leftMargin: 12
                         anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.label
+                        // the oilTemp rows are named after whatever TEMP INPUT is set to
+                        text: (modelData.k.indexOf("oilTemp") === 0 ? root.tempName + " " : "") + modelData.label
                         color: parent.isSelected ? "#ffffff" : "#7aa6cd"
                         font.family: root.uiFont; font.pixelSize: 13
                     }

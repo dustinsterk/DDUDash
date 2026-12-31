@@ -215,6 +215,15 @@ def thermometer():
     save(layer(20, 23, d_), "ddu_thermo.png")
 
 
+def oil_can():
+    # white version of the existing telltale, so both cans share one shape
+    im = Image.open(os.path.join(OUT, "oil_pressure_warning.png")).convert("RGBA")
+    a = im.getchannel("A")
+    im = Image.merge("RGBA", [Image.new("L", im.size, v) for v in (240, 244, 248)] + [a])
+    im = im.crop(a.getbbox())
+    im.resize((30, round(30 * im.height / im.width)), Image.LANCZOS).save(os.path.join(OUT, "ddu_oil.png"), optimize=True)
+
+
 def splash():
     probe = brand(ImageDraw.Draw(Image.new("RGBA", (10, 10))), 0, 0, 64)
     w = int(probe) + 8
@@ -233,7 +242,7 @@ def arc(c, r0, r1, rim):
 
 
 if __name__ == "__main__":
-    face(); led(); thermometer(); splash()
+    face(); led(); thermometer(); oil_can(); splash()
     for n, c in (("blue", BLUE), ("red", RED)):
         half_ring("ddu_arc_%s.png" % n, 128, arc(c, 88, 128, True), 280)
         half_ring("ddu_fuel_%s.png" % n, 52, arc(c, 35, 52, False), 112)
