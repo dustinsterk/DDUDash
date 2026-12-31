@@ -17,6 +17,7 @@
 **     Up / Down           change the selected value (hold to ramp, 250 RPM steps)
 **     Down (Hold)         reset peak telemetry memory
 **     EXIT row + Up       save to config path & close
+**     Left / Right        with the menu closed on the DDU 10 layout: change page
 *****************************************************************************/
 import QtQuick 2.7
 import FileIO 1.0
@@ -275,6 +276,8 @@ Item {
     property bool engineOff: !selfTest && Math.round(rpmShown) < 1
     property bool placementSwap: false
     property bool hideTachNums: false
+    property int  layout: 0        // LAYOUT: 0 = CLASSIC, 1 = DDU 10 (genuine product page)
+    property int  dduPage: 0       // DDU 10 layout: 0 = TEMP / PEAKS, 1 = SENSORS / TRIP
     property int  vShift: 0        // V-SHIFT: move whole dash up/down (tall-driver aid), +/-40px
     property bool hideShiftLights: false
     property int  speedShown: (speedunits === 0) ? Math.round(speed) : Math.round(speed * 0.621371)
@@ -315,6 +318,10 @@ Item {
         Item { id: dashShift
             anchors.fill: parent
             transform: Translate { y: root.vShift }   // V-SHIFT lives here so the preview shows it
+
+    Item { id: classicFace       // LAYOUT = CLASSIC
+        anchors.fill: parent
+        visible: root.layout === 0
 
     Canvas {
         id: bg
@@ -1377,6 +1384,472 @@ Item {
         y: 38; height: 38; fillMode: Image.PreserveAspectFit; smooth: true
         visible: root.tRightActive
     }
+    }   // end classicFace
+
+    // =======================================================================
+    //  LAYOUT = DDU 10: the genuine DDU 10 product page. Loaded only when
+    //  selected; Left / Right (menu closed) switches to a second page with the
+    //  live figures, odometer, trip and tires.
+    // =======================================================================
+    Loader {
+        anchors.fill: parent
+        active: root.layout === 1
+        sourceComponent: Component {
+          Item {
+            id: ddu
+            // =======================================================================
+            //  ALARMS  (DDU 10 style: opaque box in front of the page, one message at
+            //  a time, several active alarms rotate every 1.5 s)
+            // =======================================================================
+            readonly property bool booting: root.selfTest      // logo and lamp check during the power-on test
+            readonly property bool engineRunning: !booting && root.rpm > 400
+
+            // Quantico is the closest free match to the DDU 10 lettering, Sarpanch to its gear digit
+            FontLoader { id: uiFontQ; source: "assets/Quantico-Regular.ttf" }
+            FontLoader { id: uiFontS; source: "assets/Sarpanch-SemiBold.ttf" }
+            readonly property string uiFont:   uiFontQ.status === FontLoader.Ready ? uiFontQ.name : "sans-serif"
+            readonly property string gearFont: uiFontS.status === FontLoader.Ready ? uiFontS.name : "sans-serif"
+            function fmtDeg(cVal, u) { return Math.round(u === 1 ? cVal * 9/5 + 32 : cVal) + "\u00B0"; }
+
+            // Shift point has a small hysteresis so the LEDs and arc don't chatter
+            property bool shiftNow: false
+            function checkShift() {
+                if (root.rpmDisplay >= root.rpmredline) shiftNow = true;
+                else if (root.rpmDisplay < root.rpmredline - 100) shiftNow = false;
+            }
+            readonly property real rpmIn: root.rpmDisplay
+            onRpmInChanged: checkShift()
+            // rpm digits refresh at 10 Hz so they stay readable; the arc runs every frame
+            property int rpmDigits: 0
+            Timer { interval: 100; repeat: true; running: true; onTriggered: ddu.rpmDigits = Math.max(0, Math.round(root.rpmDisplay)) }
+            readonly property var alarms: {
+                var a = [];
+                if (!engineRunning) return a;
+                if ((root.inputs & 0x200) !== 0)      a.push("OIL PRESSURE");
+                if (root.watertemp >= root.coolantHigh)    a.push("COOLANT " + root.fmtTemp(root.watertemp, root.tempunits));
+                if (root.showOilTemp && root.oiltemp >= root.oilTempHigh) a.push("OIL TEMP " + root.fmtTemp(root.oiltemp, root.oilTempUnits));
+                if (root.batteryShown > 0 && (root.batteryShown < root.batteryLow || root.batteryShown > root.batteryHigh))
+                    a.push("BATTERY " + root.batteryShown.toFixed(1) + "V");
+                for (var i = 0; i < 4; i++)
+                    if (root.tpmsLive && root.tireArr("alarms", i, 0) > 0) { a.push("TIRE PRESSURE"); break; }
+                return a;
+            }
+            readonly property bool alarmActive: alarms.length > 0
+            property int alarmSlot: 0
+            Timer { interval: 1500; repeat: true; running: ddu.alarms.length > 1; onTriggered: ddu.alarmSlot++ }
+
+            // =======================================================================
+            //  STATIC ARTWORK (rendered by tools/make_assets.py)
+            //  Everything below shares its geometry: dial centre 400,246
+            // =======================================================================
+            Rectangle { anchors.fill: parent; color: "#000000" }
+            Image { source: "assets/ddu_face.png"; width: 800; height: 480 }
+
+            // =======================================================================
+            //  LEDS  (10 top in 2-6-2 groups, 5 each side)
+            //  Top: 6 green, 2 yellow, 2 red from 50 % of SHIFT RPM; all flash at it
+            // =======================================================================
+            property bool flashOn: true
+            Timer {
+                interval: 70; repeat: true; running: ddu.shiftNow
+                onTriggered: ddu.flashOn = !ddu.flashOn
+                onRunningChanged: ddu.flashOn = true
+            }
+
+            Repeater {
+                model: 10
+                Item {
+                    visible: !root.hideShiftLights
+                    readonly property real cx: 400 + (index - 4.5) * 37 + (index < 2 ? -31 : index > 7 ? 31 : 0)
+                    x: cx - 22
+                    y: 42 + Math.pow((cx - 400) / 198, 2) * 6 - 14
+                    width: 44; height: 28
+                    readonly property bool lit: ddu.booting
+                        || (root.rpmDisplay >= root.rpmredline * (0.5 + 0.05 * (index + 1)) && ddu.flashOn)
+                        || (ddu.shiftNow && ddu.flashOn)
+                    Rectangle { anchors.centerIn: parent; width: 22; height: 8; radius: 1; color: "#3a3b42"; visible: !parent.lit }
+                    Image {
+                        visible: parent.lit
+                        source: "assets/ddu_led_" + (index < 6 ? "green" : index < 8 ? "yellow" : "red") + ".png"
+                    }
+                }
+            }
+            Repeater {   // side LEDs: steady blue as on the DDU 10, all flash red on an alarm
+                model: 10
+                Item {
+                    readonly property bool onLeft: index < 5
+                    readonly property int  row:  index % 5
+                    readonly property bool blue: row >= (onLeft ? 3 : 2)
+                    readonly property bool lit:  ddu.alarmActive ? root.blinkOn : (blue || ddu.booting)
+                    x: (onLeft ? 21 : 779) - 22
+                    y: 130 + row * 31 - 14
+                    width: 44; height: 28
+                    Rectangle { anchors.centerIn: parent; width: 22; height: 7; radius: 1; color: "#3a3b42"; visible: !parent.lit }
+                    Image { visible: parent.lit; source: ddu.alarmActive ? "assets/ddu_led_red.png" : "assets/ddu_led_blue.png" }
+                }
+            }
+
+            // =======================================================================
+            //  SHARED PARTS
+            // =======================================================================
+            // Smooth ring sector: one half-ring texture turned under two fixed clips,
+            // so the sweep costs four quads and no repaint. Starts at 135 deg.
+            Component {
+                id: ringSweep
+                Item {
+                    property real   sweep: 0          // degrees, 0..360
+                    property string art:   ""
+                    property real   size:  0
+                    width: 0; height: 0
+                    rotation: 135; transformOrigin: Item.TopLeft
+                    Item {
+                        x: -width / 2; y: 0; width: parent.size; height: parent.size / 2; clip: true
+                        Image {
+                            source: parent.parent.art; y: -height / 2
+                            width: parent.parent.size; height: width
+                            smooth: true; antialiasing: true
+                            visible: parent.parent.sweep > 0
+                            rotation: Math.min(182, parent.parent.sweep) - 180
+                        }
+                    }
+                    Item {
+                        x: -width / 2; y: -height; width: parent.size; height: parent.size / 2; clip: true
+                        visible: parent.sweep > 180
+                        Image {
+                            source: parent.parent.art; y: 0
+                            width: parent.parent.size; height: width
+                            smooth: true; antialiasing: true
+                            rotation: parent.parent.sweep - 180
+                        }
+                    }
+                }
+            }
+
+            // =======================================================================
+            //  TACHOMETER  (0..RPM LIMIT over 270 deg)
+            // =======================================================================
+            Item {
+                id: tach
+                x: 400; y: 246
+                readonly property real sweep: Math.max(0, Math.min(1, root.rpmDisplay / Math.max(1, root.rpmmax))) * 270
+
+                Loader {
+                    sourceComponent: ringSweep
+                    onLoaded: {
+                        item.size = 280;
+                        item.sweep = Qt.binding(function() { return tach.sweep; });
+                        item.art = Qt.binding(function() { return ddu.shiftNow ? "assets/ddu_arc_red.png" : "assets/ddu_arc_blue.png"; });
+                    }
+                }
+                Item {   // white pointer on the leading edge
+                    rotation: 135 + tach.sweep; transformOrigin: Item.TopLeft
+                    Image { source: "assets/ddu_needle.png"; x: 69; y: -4; smooth: true; antialiasing: true }
+                }
+
+                Repeater {   // major ticks each 1000 rpm, minor each 250
+                    model: Math.floor(root.rpmmax / 250) + 1
+                    Item {
+                        readonly property bool major: index % 4 === 0
+                        rotation: 135 + index * 250 / root.rpmmax * 270; transformOrigin: Item.TopLeft
+                        Rectangle {
+                            x: parent.major ? 129 : 131; y: -height / 2
+                            width: parent.major ? 11 : 6; height: parent.major ? 3 : 1.5
+                            color: "#f4f7fa"; antialiasing: true
+                        }
+                    }
+                }
+                Repeater {
+                    model: root.hideTachNums ? 0 : Math.floor(root.rpmmax / 1000) + 1
+                    Text {
+                        readonly property real a: (135 + index * 1000 / root.rpmmax * 270) * Math.PI / 180
+                        x: 153 * Math.cos(a) - width / 2; y: 153 * Math.sin(a) - height / 2
+                        text: index; color: "#f4f7fa"
+                        font.family: ddu.uiFont; font.pixelSize: 16
+                    }
+                }
+
+                Text {
+                    anchors.horizontalCenter: parent.left; y: -51
+                    text: ddu.rpmDigits; color: "#ffffff"
+                    font.family: ddu.uiFont; font.pixelSize: 35
+                }
+                Text {
+                    anchors.horizontalCenter: parent.left; y: -14
+                    text: "rpm"; color: "#ffffff"
+                    font.family: ddu.uiFont; font.pixelSize: 22
+                }
+            }
+
+            Text {   // gear, narrowed to the DDU 10 digit shape
+                id: gearText
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: 341 - height / 2
+                text: root.gearLabel; color: "#ffffff"
+                font.family: ddu.gearFont; font.weight: Font.DemiBold; font.pixelSize: 124
+                transform: Scale { origin.x: gearText.width / 2; xScale: 0.82 }
+            }
+
+            // =======================================================================
+            //  FUEL + SPEED (shown on every page)
+            // =======================================================================
+            Text { x: 72; y: 301; text: "FUEL"; color: "#ffffff"; font.family: ddu.uiFont; font.pixelSize: 16 }
+            Item {
+                id: fuelGauge
+                x: 156; y: 364
+                readonly property bool warn: root.fuelLevel < root.fuelLow
+                readonly property real sweep: Math.max(0, Math.min(100, root.fuelLevel)) / 100 * 280
+                Loader {
+                    sourceComponent: ringSweep
+                    onLoaded: {
+                        item.size = 112;
+                        item.sweep = Qt.binding(function() { return fuelGauge.sweep; });
+                        item.art = Qt.binding(function() { return fuelGauge.warn ? "assets/ddu_fuel_red.png" : "assets/ddu_fuel_blue.png"; });
+                    }
+                }
+                Item {
+                    rotation: 135 + fuelGauge.sweep; transformOrigin: Item.TopLeft
+                    Image { source: "assets/ddu_needle.png"; x: 30; y: -3; width: 24; height: 6; smooth: true; antialiasing: true }
+                }
+                Row {
+                    anchors.horizontalCenter: parent.left
+                    y: -15
+                    Text { id: fuelNum; text: Math.round(root.fuelLevel); color: fuelGauge.warn ? "#ff5a5a" : "#ffffff"; font.family: ddu.uiFont; font.pixelSize: 24 }
+                    Text { anchors.baseline: fuelNum.baseline; text: "%"; color: fuelNum.color; font.family: ddu.uiFont; font.pixelSize: 14 }
+                }
+            }
+
+            Text { x: 594; y: 301; text: "SPEED"; color: "#ffffff"; font.family: ddu.uiFont; font.pixelSize: 16 }
+            Text {
+                anchors.horizontalCenter: speedUnitText.horizontalCenter; y: 326
+                text: root.speedShown; color: "#ffffff"
+                font.family: ddu.uiFont; font.pixelSize: 52
+            }
+            Text { id: speedUnitText; x: 643 - width / 2; y: 382; text: root.speedUnit; color: "#ffffff"; font.family: ddu.uiFont; font.pixelSize: 22 }
+
+            // =======================================================================
+            //  PAGE 1 LEFT: TEMP bars (oil, coolant) and live lambda
+            // =======================================================================
+            Text {
+                x: 66; y: 66
+                text: root.dduPage === 0 ? "TEMP" : "SENSORS"
+                color: "#ffffff"; font.family: ddu.uiFont; font.pixelSize: 17
+            }
+
+            Repeater {
+                model: [ { kind: "oil", y: 115 }, { kind: "coolant", y: 170 }, { kind: "lambda", y: 225 } ]
+                Item {
+                    id: bar
+                    x: 92; y: modelData.y; width: 142; height: 24
+                    readonly property bool oil: modelData.kind === "oil"
+                    readonly property bool lam: modelData.kind === "lambda"
+                    visible: root.dduPage === 0 && (oil ? root.showOilTemp : lam ? root.showAfr : true)
+                    // lambda runs on a fixed 0.80 .. 1.20 scale; its limits only set the warning
+                    readonly property real val:  lam ? root.afr / 14.7 : oil ? root.oiltemp     : root.watertemp
+                    readonly property real low:  lam ? 0.80            : oil ? root.oilTempLow  : root.coolantLow
+                    readonly property real high: lam ? 1.20            : oil ? root.oilTempHigh : root.coolantHigh
+                    readonly property real frac: Math.max(0, Math.min(1, (val - low) / (lam ? 0.40 : Math.max(1, high - low))))
+                    readonly property bool warn: lam ? ddu.engineRunning && (val < root.afrLow || val > root.afrHigh) : val >= high
+
+                    Text {
+                        readonly property bool sym: bar.lam && root.afrSource === 1
+                        visible: bar.lam
+                        anchors.right: parent.left; anchors.rightMargin: sym ? 11 : 8; anchors.verticalCenter: parent.verticalCenter
+                        text: sym ? "\u03BB" : "AFR"
+                        color: "#ffffff"; font.family: sym ? root.menuFont : ddu.uiFont; font.pixelSize: sym ? 22 : 14
+                    }
+                    Image {
+                        visible: !bar.lam
+                        source: bar.oil ? "assets/ddu_oil.png" : "assets/ddu_thermo.png"
+                        anchors.right: parent.left; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
+                    }
+
+                    Repeater {   // soft glow above and below the rails
+                        model: 2
+                        Rectangle {
+                            x: -4; width: bar.width + 8; height: 8
+                            y: index === 0 ? -6 : bar.height - 2
+                            opacity: 0.5
+                            gradient: Gradient {
+                                GradientStop { position: 0.0; color: "#00104060" }
+                                GradientStop { position: 0.5; color: bar.warn ? "#90801020" : "#90106a94" }
+                                GradientStop { position: 1.0; color: "#00104060" }
+                            }
+                        }
+                    }
+                    Rectangle { x: -2; y: -2; width: parent.width + 4; height: 1; color: bar.warn ? "#ff7a7a" : "#7fd0ee" }
+                    Rectangle { x: -2; y: parent.height + 1; width: parent.width + 4; height: 1; color: bar.warn ? "#ff7a7a" : "#7fd0ee" }
+                    Repeater {
+                        model: 28
+                        Rectangle {
+                            x: index * 5.2; y: 1; width: 2; height: 22
+                            color: index / 27 <= bar.frac ? (bar.warn ? "#ff3038" : "#1e90e6") : "#0a2f4a"
+                        }
+                    }
+                    Rectangle { x: parent.width * bar.frac - 4; y: -7; width: 8; height: 38; radius: 3; color: bar.warn ? "#ff3038" : "#22b4ee"; opacity: 0.4 }
+                    Rectangle { x: parent.width * bar.frac - 2; y: -6; width: 4; height: 36; color: bar.warn ? "#ffd0d0" : "#a8ecff" }
+                    Text { x: -1; y: 29; text: bar.lam ? ddu.peakAfrText(0.80 * 14.7) : "C"; color: "#d5dde4"; font.family: ddu.uiFont; font.pixelSize: 9 }
+                    Text { anchors.right: parent.right; y: 29; text: bar.lam ? ddu.peakAfrText(1.20 * 14.7) : "H"; color: "#d5dde4"; font.family: ddu.uiFont; font.pixelSize: 9 }
+                    Text {   // live reading
+                        visible: bar.lam
+                        anchors.horizontalCenter: parent.horizontalCenter; y: 29
+                        text: ddu.peakAfrText(root.afr); color: bar.warn ? "#ff5a5a" : "#ffffff"
+                        font.family: ddu.uiFont; font.pixelSize: 16
+                    }
+                }
+            }
+
+            // =======================================================================
+            //  PAGE 1 RIGHT: PEAKS, in the DDU 10 lap-times panel
+            // =======================================================================
+            Text {
+                anchors.right: parent.right; anchors.rightMargin: 58; y: 66
+                text: root.dduPage === 0 ? "PEAKS" : "TRIP"
+                color: "#ffffff"; font.family: ddu.uiFont; font.pixelSize: 17
+            }
+
+            function peakAfrText(v) { return root.afrSource === 1 ? (v / 14.7).toFixed(2) : v.toFixed(1); }
+            function peakSpeedText(v) { return String(Math.round(v * root.speedFactor)); }
+
+            Item {
+                anchors.fill: parent
+                visible: root.dduPage === 0
+                Text { x: 636; width: 46; y: 99; horizontalAlignment: Text.AlignRight; text: "LOW";  color: "#4cc4ee"; font.family: ddu.uiFont; font.pixelSize: 10 }
+                Text { x: 690; width: 58; y: 99; horizontalAlignment: Text.AlignRight; text: "HIGH"; color: "#4cc4ee"; font.family: ddu.uiFont; font.pixelSize: 10 }
+                Repeater {
+                    model: 4     // fixed rows; only the texts rebind as values move
+                    Item {
+                        readonly property var r: index === 0 ? ({ label: "RPM",   cy: 133,
+                          lo: root.peakRpmMin < 1e8 ? String(Math.round(root.peakRpmMin)) : "--",
+                          hi: root.peakRpm > 0 ? String(Math.round(root.peakRpm)) : "--", warn: false })
+                            : index === 1 ? ({ label: "SPEED", cy: 172,
+                          lo: root.peakSpeedMin < 1e8 ? ddu.peakSpeedText(root.peakSpeedMin) : "--",
+                          hi: root.peakSpeed > 0 ? ddu.peakSpeedText(root.peakSpeed) : "--", warn: false })
+                            : index === 2 ? ({ label: "OIL",   cy: 211,
+                          lo: root.peakOilTempMin < 1e8 ? ddu.fmtDeg(root.peakOilTempMin, root.oilTempUnits) : "--",
+                          hi: root.peakOilTemp > -1e8 ? ddu.fmtDeg(root.peakOilTemp, root.oilTempUnits) : "--",
+                          warn: root.peakOilTemp >= root.oilTempHigh })
+                            : ({ label: root.afrSource === 1 ? "LAMBDA" : "AFR", cy: 251,
+                          lo: root.peakAfrMin < 1e8 ? ddu.peakAfrText(root.peakAfrMin) : "--",
+                          hi: root.peakAfrMax > -1e8 ? ddu.peakAfrText(root.peakAfrMax) : "--", warn: false })
+                        y: r.cy
+                        Text { x: 588; anchors.verticalCenter: parent.top; text: r.label; color: "#ffffff"; font.family: ddu.uiFont; font.pixelSize: 13 }
+                        Text { x: 632; width: 50; anchors.verticalCenter: parent.top; horizontalAlignment: Text.AlignRight; text: r.lo; color: "#4cc4ee"; font.family: ddu.uiFont; font.pixelSize: 14 }
+                        Text { x: 688; width: 60; anchors.verticalCenter: parent.top; horizontalAlignment: Text.AlignRight; text: r.hi; color: r.warn ? "#ff5a5a" : "#ffffff"; font.family: ddu.uiFont; font.pixelSize: 20 }
+                    }
+                }
+            }
+
+            // =======================================================================
+            //  PAGE 2: live sensor figures, odometer and trip (Left / Right to switch)
+            // =======================================================================
+            Item {
+                anchors.fill: parent
+                visible: root.dduPage === 1
+                Repeater {
+                    model: 5     // fixed rows; only the texts rebind as values move
+                    Item {
+                        readonly property var r: index === 0 ? ({ label: "OIL TEMP", show: root.showOilTemp, val: root.fmtTemp(root.oiltemp, root.oilTempUnits),    warn: root.oiltemp >= root.oilTempHigh })
+                            : index === 1 ? ({ label: "COOLANT", show: true,             val: root.fmtTemp(root.watertemp, root.tempunits),     warn: root.watertemp >= root.coolantHigh })
+                            : index === 2 ? ({ label: "OIL PRESS", show: root.showOilPress, val: root.fmtPress(root.oilPressShown, root.oilPressUnits),
+                                               warn: (ddu.engineRunning && root.oilpress < root.oilPressLow) || root.oilpress > root.oilPressHigh })
+                            : index === 3 ? ({ label: root.afrSource === 1 ? "LAMBDA" : "AFR", show: root.showAfr, val: ddu.peakAfrText(root.afr),
+                          warn: ddu.engineRunning && (root.afr / 14.7 < root.afrLow || root.afr / 14.7 > root.afrHigh) })
+                            : ({ label: "BATTERY", show: true, val: root.batteryShown > 0 ? root.batteryShown.toFixed(1) + "V" : "--",
+                          warn: root.batteryShown > 0 && (root.batteryShown < root.batteryLow || root.batteryShown > root.batteryHigh) })
+                        y: 118 + index * 35
+                        visible: r.show
+                        Text { x: 66; anchors.verticalCenter: parent.top; text: r.label; color: "#ffffff"; font.family: ddu.uiFont; font.pixelSize: 13 }
+                        Text { x: 146; width: 84; anchors.verticalCenter: parent.top; horizontalAlignment: Text.AlignRight; text: r.val; color: r.warn ? "#ff5a5a" : "#ffffff"; font.family: ddu.uiFont; font.pixelSize: 19 }
+                    }
+                }
+                Text { x: 588; y: 133 - height / 2; text: "ODO"; color: "#ffffff"; font.family: ddu.uiFont; font.pixelSize: 13 }
+                Text { x: 628; width: 120; y: 133 - height / 2; horizontalAlignment: Text.AlignRight; text: Math.floor(root.odometer * root.distFactor) + root.distUnit; color: "#ffffff"; font.family: ddu.uiFont; font.pixelSize: 17 }
+                Text { x: 588; y: 172 - height / 2; text: "TRIP"; color: "#ffffff"; font.family: ddu.uiFont; font.pixelSize: 13 }
+                Text { x: 628; width: 120; y: 172 - height / 2; horizontalAlignment: Text.AlignRight; text: (Math.floor(root.tripmeter * root.distFactor * 10) / 10).toFixed(1) + root.distUnit; color: "#4cc4ee"; font.family: ddu.uiFont; font.pixelSize: 17 }
+
+                Repeater {   // tires: FL FR / RL RR, coloured as in the classic view
+                    model: root.showTires ? 4 : 0
+                    Item {
+                        x: 588 + (index % 2) * 84; y: 198 + (index >= 2 ? 40 : 0); width: 76; height: 36
+                        readonly property bool alarm: root.tpmsLive && root.tireArr("alarms", index, 0) > 0
+                        readonly property bool known: root.tpmsLive && root.tireArr("pressures", index, -1) >= 0
+                        readonly property bool stale: root.tireArr("statuses", index, 0) === 3
+                        readonly property int  band:  known ? root.tireTempBand(index) : 0
+                        Rectangle {
+                            x: 0; y: 5; width: 6; height: 26; radius: 2
+                            color: parent.alarm ? "#ff3344" : (!parent.known || parent.stale) ? "#4a5a6c"
+                                 : parent.band < 0 ? root.tireColCold : parent.band > 0 ? root.tireColHot : root.tireColOk
+                            opacity: parent.alarm && !root.blinkOn ? 0.35 : 1
+                        }
+                        Text { x: 13; y: 0;  text: root.tirePressText(index); color: parent.alarm ? "#ff5a5a" : parent.known && !parent.stale ? "#ffffff" : "#5f7389"; font.family: ddu.uiFont; font.pixelSize: 17 }
+                        Text { x: 13; y: 20; text: root.tireTempText(index);  color: "#4cc4ee"; font.family: ddu.uiFont; font.pixelSize: 11 }
+                    }
+                }
+            }
+
+            // =======================================================================
+            //  STARTUP LOGO, then the telltales in front of it for their bulb check
+            // =======================================================================
+            Rectangle {
+                x: 40; y: 62; width: 720; height: 418; color: "#000000"
+                visible: ddu.booting
+                Image { source: "assets/ddu_splash.png"; anchors.horizontalCenter: parent.horizontalCenter; y: 136 }
+            }
+
+            Row {   // telltales: dark until lit, like the DDU 10 bezel
+                anchors.horizontalCenter: parent.horizontalCenter; y: 448
+                spacing: 10
+                Repeater {
+                    model: [
+                        { src: "high_beam",            bit: 0x10 },
+                        { src: "sidelight",            bit: 0x800 },
+                        { src: "rear_fog",             bit: 0x08 },
+                        { src: "brake_warning",        bit: 0x8000100 },
+                        { src: "oil_pressure_warning", bit: 0x200 },
+                        { src: "battery_warning",      bit: 0x02 },
+                        { src: "seatbelt_warning",     bit: 0x400 },
+                        { src: "abs_warning",          bit: 0x20000 },
+                        { src: "tc_warning",           bit: 0x10000 | 0x10000000 },   // active or switched off
+                        { src: "mil_warning",          bit: 0x40000 },
+                        { src: "airbag_warning",       bit: 0x8000 },
+                        { src: "door_open",            bit: 0x4000 }
+                    ]
+                    Image {
+                        source: "assets/" + modelData.src + ".png"
+                        height: 22
+                        width: Math.min(32, implicitHeight > 0 ? 22 * implicitWidth / implicitHeight : 28)
+                        fillMode: Image.PreserveAspectFit; smooth: true
+                        opacity: (ddu.booting || (root.inputs & modelData.bit) !== 0) ? 1 : 0
+                    }
+                }
+            }
+
+            Rectangle {   // alarm box
+                x: 307; y: 397; width: 186; height: 38; radius: 3
+                visible: ddu.alarmActive
+                color: root.blinkOn ? "#d8101c" : "#5a060c"
+                border.color: "#ffffff"; border.width: 1.5
+                Text {
+                    anchors.centerIn: parent
+                    text: ddu.alarmActive ? ddu.alarms[ddu.alarmSlot % ddu.alarms.length] : ""
+                    color: "#ffffff"; font.family: ddu.uiFont; font.pixelSize: 18
+                }
+            }
+
+            Image {   // turn signals, small enough to clear the panel headers
+                source: "assets/left_indicator.png"
+                x: 48; y: 32; height: 30; fillMode: Image.PreserveAspectFit; smooth: true
+                visible: root.tLeftActive
+            }
+            Image {
+                source: "assets/right_indicator.png"
+                anchors.right: parent.right; anchors.rightMargin: 48
+                y: 32; height: 30; fillMode: Image.PreserveAspectFit; smooth: true
+                visible: root.tRightActive
+            }
+          }
+        }
+    }
         }   // end dashShift
         // ---- NIGHTLIGHT dimmer: inside dashView so it shows in the preview; brightness %
         Rectangle {
@@ -1460,6 +1933,7 @@ Item {
             root.oilPressUnits  = gI("oilPressUnits",  root.oilPressUnits);
             root.batteryHigh    = gF("batteryHigh",    root.batteryHigh);
             root.batteryLow     = gF("batteryLow",     root.batteryLow);
+            root.layout         = gI("layout", root.layout) === 1 ? 1 : 0;
             root.batteryOffset  = Math.round(Math.max(-2, Math.min(2, gF("batteryOffset", root.batteryOffset))) * 10) / 10;
             root.afrHigh        = gF("afrHigh",        root.afrHigh);
             root.afrLow         = gF("afrLow",         root.afrLow);
@@ -1567,6 +2041,7 @@ Item {
                 "peakShowOilPress=" + (root.peakShowOilPress ? 1 : 0) + "\n" +
                 "peakShowCoolant="  + (root.peakShowCoolant ? 1 : 0)  + "\n" +
                 "vShift="           + root.vShift                 + "\n" +
+                "layout="           + root.layout                 + "\n" +
                 "tireShow="         + root.tireShow               + "\n" +
                 "tirePressUnits="   + root.tirePressUnits         + "\n" +
                 "tireTempUnits="    + root.tireTempUnits          + "\n" +
@@ -1646,6 +2121,7 @@ Item {
         { k: "tireTempHot",   label: "TIRE TEMP HOT" },
         { k: "nightlight",    label: "NIGHTLIGHT" },
         { k: "vshift",        label: "V-SHIFT" },
+        { k: "layout",        label: "LAYOUT" },
         { k: "exit",          label: "EXIT & SAVE" }
     ]
 
@@ -1654,6 +2130,7 @@ Item {
     function limPress(psi)  { return root.oilPressUnits === 1 ? (psi / 14.5038).toFixed(2) + " BAR" : Math.round(psi) + " PSI"; }
 
     function getVal(k) {
+        if (k === "layout")        return root.layout === 1 ? "DDU 10" : "CLASSIC";
         if (k === "red")           return String(root.red);
         if (k === "green")         return String(root.green);
         if (k === "blue")          return String(root.blue);
@@ -1725,6 +2202,7 @@ Item {
         else if (k === "tireTempHot")    root.tireTempHot  = Math.max(root.tireTempCold + 5, Math.min(150, root.tireTempHot + dir));
         else if (k === "nightlight")   root.nightlight = Math.max(10, Math.min(100, root.nightlight + dir * 5));
         else if (k === "vshift")       root.vShift = Math.max(-40, Math.min(40, root.vShift + dir * 2));
+        else if (k === "layout")       root.layout = 1 - root.layout;
         root.settingsRev++;
     }
 
@@ -1760,6 +2238,7 @@ Item {
         if (k === "tireTempHot")   return "Tires show ORANGE (hot) above this temperature. Pressure alarms still flash RED.";
         if (k === "nightlight")    return "Display brightness (100% = full bright).";
         if (k === "vshift")        return "Move the whole dash up / down for your seating height.";
+        if (k === "layout")        return "CLASSIC, or DDU 10 to match the genuine Bosch page. On DDU 10, Left / Right with the menu closed changes page.";
         if (k === "exit")          return "Save all settings and close the menu.";
         return "";
     }
@@ -1779,6 +2258,7 @@ Item {
         }
 
         if (!menuOpen) {
+            if (layout === 1 && (roseL || roseR)) dduPage = 1 - dduPage;
             if (roseU) {
                 menuOpen = true;
                 if (root.d) { try { root.d.settings_on_offdata = 1; } catch (e) {} }
