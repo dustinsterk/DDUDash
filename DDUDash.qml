@@ -427,7 +427,7 @@ Item {
     Text { id: speedUnitText; x: 643 - width / 2; y: 382; text: root.speedUnit; color: "#ffffff"; font.family: root.uiFont; font.pixelSize: 22 }
 
     // =======================================================================
-    //  PAGE 1 LEFT: TEMP bars (IAT, coolant)
+    //  PAGE 1 LEFT: TEMP bars (IAT, coolant) and live lambda
     // =======================================================================
     Text {
         x: 66; y: 66
@@ -436,24 +436,29 @@ Item {
     }
 
     Repeater {
-        model: [ { iat: true, y: 122 }, { iat: false, y: 180 } ]
+        model: [ { kind: "iat", y: 115 }, { kind: "coolant", y: 170 }, { kind: "lambda", y: 225 } ]
         Item {
             id: bar
             x: 92; y: modelData.y; width: 142; height: 24
-            visible: root.page === 0 && (!modelData.iat || root.showOilTemp)
-            readonly property real val:  modelData.iat ? root.oiltemp     : root.watertemp
-            readonly property real low:  modelData.iat ? root.oilTempLow  : root.coolantLow
-            readonly property real high: modelData.iat ? root.oilTempHigh : root.coolantHigh
-            readonly property real frac: Math.max(0, Math.min(1, (val - low) / Math.max(1, high - low)))
-            readonly property bool warn: val >= high
+            readonly property bool iat: modelData.kind === "iat"
+            readonly property bool lam: modelData.kind === "lambda"
+            visible: root.page === 0 && (iat ? root.showOilTemp : lam ? root.showAfr : true)
+            // lambda runs on a fixed 0.80 .. 1.20 scale; its limits only set the warning
+            readonly property real val:  lam ? root.afr / 14.7 : iat ? root.oiltemp     : root.watertemp
+            readonly property real low:  lam ? 0.80            : iat ? root.oilTempLow  : root.coolantLow
+            readonly property real high: lam ? 1.20            : iat ? root.oilTempHigh : root.coolantHigh
+            readonly property real frac: Math.max(0, Math.min(1, (val - low) / (lam ? 0.40 : Math.max(1, high - low))))
+            readonly property bool warn: lam ? root.engineRunning && (val < root.afrLow || val > root.afrHigh) : val >= high
 
             Text {
-                visible: modelData.iat
-                anchors.right: parent.left; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
-                text: "IAT"; color: "#ffffff"; font.family: root.uiFont; font.pixelSize: 14
+                readonly property bool sym: bar.lam && root.afrSource === 1
+                visible: bar.iat || bar.lam
+                anchors.right: parent.left; anchors.rightMargin: sym ? 11 : 8; anchors.verticalCenter: parent.verticalCenter
+                text: bar.iat ? "IAT" : sym ? "\u03BB" : "AFR"
+                color: "#ffffff"; font.family: sym ? root.arrowFont : root.uiFont; font.pixelSize: sym ? 22 : 14
             }
             Image {
-                visible: !modelData.iat
+                visible: !bar.iat && !bar.lam
                 source: "assets/ddu_thermo.png"
                 anchors.right: parent.left; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
             }
@@ -482,8 +487,14 @@ Item {
             }
             Rectangle { x: parent.width * bar.frac - 4; y: -7; width: 8; height: 38; radius: 3; color: bar.warn ? "#ff3038" : "#22b4ee"; opacity: 0.4 }
             Rectangle { x: parent.width * bar.frac - 2; y: -6; width: 4; height: 36; color: bar.warn ? "#ffd0d0" : "#a8ecff" }
-            Text { x: -1; y: 29; text: "C"; color: "#d5dde4"; font.family: root.uiFont; font.pixelSize: 9 }
-            Text { anchors.right: parent.right; y: 29; text: "H"; color: "#d5dde4"; font.family: root.uiFont; font.pixelSize: 9 }
+            Text { x: -1; y: 29; text: bar.lam ? root.peakAfrText(0.80 * 14.7) : "C"; color: "#d5dde4"; font.family: root.uiFont; font.pixelSize: 9 }
+            Text { anchors.right: parent.right; y: 29; text: bar.lam ? root.peakAfrText(1.20 * 14.7) : "H"; color: "#d5dde4"; font.family: root.uiFont; font.pixelSize: 9 }
+            Text {   // live reading
+                visible: bar.lam
+                anchors.horizontalCenter: parent.horizontalCenter; y: 29
+                text: root.peakAfrText(root.afr); color: bar.warn ? "#ff5a5a" : "#ffffff"
+                font.family: root.uiFont; font.pixelSize: 16
+            }
         }
     }
 
@@ -593,7 +604,7 @@ Item {
     }
 
     Rectangle {   // alarm box
-        x: 52; y: 228; width: 186; height: 42; radius: 3
+        x: 307; y: 397; width: 186; height: 38; radius: 3
         visible: root.alarmActive
         color: root.blinkOn ? "#d8101c" : "#5a060c"
         border.color: "#ffffff"; border.width: 1.5
