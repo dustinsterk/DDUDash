@@ -1,44 +1,110 @@
+<div align="center">
+
 # DDUDash
 
-A Bosch DDU 10 style dash for the Garw IC7 (800x480). It keeps session low and high peaks where the real unit shows lap times.
+**A Bosch DDU 10 style race dash for the Garw IC7**
 
-![Main page](docs/main-page.png)
+<img src="docs/demo.gif" alt="The dash pulling through the gears, with the shift lights filling and flashing" width="800">
 
-| Second page | Settings menu | Alarm |
-|---|---|---|
-| ![Second page](docs/second-page.png) | ![Settings menu](docs/settings-menu.png) | ![Coolant alarm](docs/alarm.png) |
+</div>
 
-The pictures were drawn on a computer with example data.
+DDUDash gives the IC7 the look of a Bosch Motorsport DDU 10. The real unit has a lap time panel. This one uses that space for the lowest and highest RPM, speed, temperature and lambda since the dash powered up or you last reset them, so it's just as useful without lap timing.
 
-## What it shows
+## A closer look
 
-- **Main page:** IAT or oil temp, coolant, lambda or AFR, fuel, RPM, gear, speed, and session LOW / HIGH peaks.
-- **Second page:** exact sensor readings, battery, oil pressure, odometer, trip and tyres. Tyres need IC7 firmware 6.03 or later and tyre sensors.
-- **Shift lights** that flash at SHIFT RPM.
-- **Alarm box** under the gear when a reading passes its limit.
+<table>
+<tr>
+<td width="50%"><img src="docs/shift-lights.png" alt="Shift lights lit and the tacho red"><br><b>Shift lights</b><br>They fill green, yellow, then red. At your shift RPM they flash and the tacho turns red.</td>
+<td width="50%"><img src="docs/second-page.png" alt="Second page with sensor figures, trip and tyres"><br><b>Second page</b><br>Exact readings, battery, oil pressure, odometer, trip and tyres.</td>
+</tr>
+<tr>
+<td><img src="docs/alarm.png" alt="Coolant alarm under the gear"><br><b>Alarms</b><br>A red box under the gear for the oil pressure light, coolant, IAT or oil temp, battery and tyre pressure.</td>
+<td><img src="docs/oil-temp.png" alt="Main page showing oil temp instead of IAT"><br><b>IAT or oil temp</b><br>One setting swaps the label. Each choice remembers its own limits.</td>
+</tr>
+<tr>
+<td><img src="docs/settings-menu.png" alt="Settings menu with live preview"><br><b>Settings menu</b><br>A live preview and a short explanation of every setting.</td>
+<td><img src="docs/colours.png" alt="The dash in red, amber, green and purple"><br><b>Your own colour</b><br>Bosch blue as standard, or mix any colour you like.</td>
+</tr>
+</table>
+
+<sub>These pictures come from the dash itself, running on a computer with example data.</sub>
 
 ## Install
 
-1. Keep a copy of the dash files you have now.
-2. Copy `DDUDash.qml` and the whole `assets` folder to the IC7. `docs` and `tools` aren't needed.
-3. Check it with the car parked before you drive.
+> [!IMPORTANT]
+> Keep a copy of the dash files you have now, and check everything with the car parked before you drive.
+
+1. Download this repository: **Code → Download ZIP**.
+2. Copy `DDUDash.qml`, `DDUDash.qml.png` and the whole `assets` folder to the IC7, keeping them together. You don't need `docs` or `tools`.
+3. Open the settings menu and work through [the first settings to check](#first-settings-to-check).
+
+Tyre readings need IC7 firmware 6.03 or later and a tyre pressure receiver.
 
 ## Controls
 
-| Button | Menu closed | Menu open |
-|---|---|---|
-| Left / Right | Change page | Move between settings |
-| Up | Open the menu | Raise the value, or save and close on EXIT & SAVE |
-| Down | Hold to reset the peaks | Lower the value |
+| Button | On the dash | In the settings menu |
+|:---:|---|---|
+| **◀ ▶** | Change page | Move between settings |
+| **▲** | Open the settings menu | Raise the value (on EXIT & SAVE: save and close) |
+| **▼** | Hold for just over a second to reset the peaks | Lower the value |
 
-## Settings worth checking first
+## First settings to check
 
-- **SHIFT RPM** and **RPM LIMIT:** set these for your engine.
-- **TEMP INPUT:** choose whether the sensor is labelled IAT or oil temp. Each has its own limits.
-- **BATTERY OFFSET:** corrects a voltage that reads high or low, by up to 2.0 V.
-- **OIL PRESS UNITS:** set to OFF if you have no oil pressure sensor.
-- **FUEL HIGH:** the sender reading that counts as a full tank.
+| Setting | Why |
+|---|---|
+| **SHIFT RPM** and **RPM LIMIT** | Match them to your engine. They start at 8750 and 9000. |
+| **TEMP INPUT** | Tell the dash whether that sensor is IAT or oil temp. |
+| **OIL PRESS UNITS** | Set to OFF if you have no oil pressure sensor. |
+| **BATTERY OFFSET** | If the voltage reads high or low, adjust it until it matches a meter on the battery. |
+| **FUEL HIGH** | If a full tank doesn't show 100%, set this to the reading you get when it's full. |
+
+<details>
+<summary><b>Every setting, with its range and starting value</b></summary>
+
+<br>
+
+| Setting | What it does | Range | Starts at |
+|---|---|---|---|
+| RED, GREEN, BLUE | Accent colour | 0 to 255 each | 0, 180, 255 |
+| SHIFT RPM | Shift lights flash and the tacho turns red | 2000 to 12000 | 8750 |
+| RPM LIMIT | Top of the tacho | 6000 to 12000 | 9000 |
+| RPM DAMPING | Smooths the tacho; higher is smoother | 1 to 10 | 3 |
+| SPEED UNITS | Speed units | MPH, KM/H | MPH |
+| DIST UNITS | Odometer and trip units | KM, MILES, AUTO | AUTO (follows speed) |
+| COOLANT HIGH | Coolant warning | 60 to 140 °C | 110 °C |
+| COOLANT LOW | Where the coolant bar starts | 20 to 90 °C | 60 °C |
+| COOLANT UNITS | Coolant units | CELSIUS, FAHRENHEIT | CELSIUS |
+| FUEL HIGH | Sender reading that counts as full | 50 to 100% | 100% |
+| FUEL LOW | Low fuel warning | 5 to 40% | 15% |
+| FUEL DAMP | Steadies the fuel reading; 0 is off | 0 to 9 | 3 |
+| TEMP INPUT | What the oil temp input is wired to | IAT, OIL TEMP | IAT |
+| IAT / OIL TEMP HIGH | Temperature warning | 40 to 160 °C | IAT 75 °C, oil 130 °C |
+| IAT / OIL TEMP LOW | Where the bar starts | 0 to 100 °C | IAT 10 °C, oil 40 °C |
+| IAT / OIL TEMP UNITS | Units, or hide it | CELSIUS, FAHRENHEIT, OFF | CELSIUS |
+| OIL PRESS HIGH | High oil pressure warning | 30 to 150 PSI | 90 PSI |
+| OIL PRESS LOW | Low oil pressure warning | 5 to 50 PSI | 15 PSI |
+| OIL PRESS UNITS | Units, or hide it | PSI, BAR, OFF | PSI |
+| BATTERY HIGH | High voltage warning | 12.0 to 16.0 V | 14.8 V |
+| BATTERY LOW | Low voltage warning | 9.0 to 13.0 V | 11.8 V |
+| BATTERY OFFSET | Corrects the voltage reading | -2.0 to +2.0 V | 0.0 V |
+| AFR HIGH | Lean warning, in lambda | 0.80 to 1.40 | 1.02 |
+| AFR LOW | Rich warning, in lambda | 0.60 to 1.20 | 0.82 |
+| AFR DISPLAY | How the mixture is shown | AFR, LAMBDA, OFF | LAMBDA |
+| TYRES | Tyres on the second page | OFF, ON, AUTO | AUTO (if there's data) |
+| TYRE PRESS UNITS | Tyre pressure units | PSI, BAR | PSI |
+| TYRE TEMP UNITS | Tyre temperature units | CELSIUS, FAHRENHEIT | CELSIUS |
+| TYRE TEMP COLD | Tyres show in the accent colour below this | 0 to 80 °C | 40 °C |
+| TYRE TEMP HOT | Tyres show orange above this | up to 150 °C | 90 °C |
+| NIGHTLIGHT | Brightness | 10 to 100% | 100% |
+| V-SHIFT | Moves the dash up or down | -40 to +40 px | 0 |
+
+Settings are saved when you leave through **EXIT & SAVE**.
+
+</details>
 
 ## Credits
 
-Several features come from [Dustin's version](https://github.com/dustinsterk/DDUDash). This is a hobby project and isn't connected with Bosch. The font licences are in `assets`.
+- The fuel filter, FUEL HIGH, NIGHTLIGHT, V-SHIFT, tyre readings and live preview menu come from [Dustin's version](https://github.com/dustinsterk/DDUDash).
+- The lettering is Quantico and the gear is Sarpanch, both free fonts. Their licences are in `assets`.
+
+This is a hobby project and isn't made or approved by Bosch or Garw.
